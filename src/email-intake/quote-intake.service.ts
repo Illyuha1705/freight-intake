@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { simpleParser } from 'mailparser';
+import { EmailParser } from '../emails/email-parser.js';
 import { EmailService } from '../emails/email.service.js';
 import { QuoteProcessingService, type QuoteProcessingResult } from '../shipments/quote-processing.service.js';
 import { EmailClassifier } from './classification/email-classifier.js';
@@ -18,6 +18,7 @@ export class QuoteIntakeService {
   private readonly logger = new Logger(QuoteIntakeService.name);
 
   constructor(
+    private readonly emailParser: EmailParser,
     private readonly classifier: EmailClassifier,
     private readonly extractor: ShipmentExtractor,
     private readonly quotes: QuoteProcessingService,
@@ -32,7 +33,7 @@ export class QuoteIntakeService {
       };
     }
 
-    const email = await simpleParser(source, { skipImageLinks: true });
+    const email = await this.emailParser.parse(source);
     const subject = email.subject?.trim() ?? '';
     const body = email.text?.trim() ?? '';
     const sender = email.from?.value[0]?.address;

@@ -20,7 +20,8 @@ Classification accepts quote requests across transport modes. The backend handle
 ```mermaid
 flowchart TD
     DB[(PostgreSQL inbox)] --> Worker[EmailIntakeWorker]
-    Worker --> Classifier[Classify the email]
+    Worker --> Parser[Parse the raw email]
+    Parser --> Classifier[Classify the email]
     Classifier -->|Unrelated| Result[Build result and summary]
     Classifier -->|Quote request| Extractor[Extract shipment details]
     Extractor --> Validator[Normalize and validate shipment]
