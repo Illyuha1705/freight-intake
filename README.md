@@ -19,7 +19,13 @@ Compose applies the initial migration. The seed creates `quotes@example.test` an
 
 A freight request with missing details or an explicitly unsupported mode adds a third call to draft a message. A ready shipment produces a validated `pricingRequest` for a downstream rate or route lookup. For issues, `EmailService` simulates delivery and logs `mock_email_send`. PostgreSQL stores the result and its pricing request or draft in `inbound_emails.result`. The sender is the recipient for missing details. An unsupported mode takes priority and routes the draft to the coordinator.
 
-The app emits JSON logs. Run `docker compose logs app` and find `shipment_extracted` by `emailId` to inspect the model's shipment JSON before normalization in the `shipments` module.
+The app emits JSON logs with an `emailId` from PostgreSQL. Filter by that ID to follow one email through classification, LLM calls, validation, simulated delivery, and its stored outcome.
+
+```sh
+docker compose logs app | grep -F '"emailId":"1"'
+```
+
+`mail_intake_attempt` starts each processing attempt. For each provider call, find `llm_attempt` followed by `llm_completed` or `llm_failed`, with the stage, provider, and elapsed time on completion or failure. A fallback adds an `llm_fallback` event. In `llm_completed`, `rawOutput` shows the model's decoded JSON before backend processing. Use `schema` to distinguish the classification, shipment extraction, and draft. `shipment_validated` records the outcome and issue count. `mail_intake_result` confirms the result was saved, while `mail_intake_failed` records a failed attempt.
 
 To inspect the stored message and result, run this from the repository root.
 

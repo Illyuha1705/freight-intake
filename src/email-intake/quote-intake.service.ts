@@ -37,17 +37,16 @@ export class QuoteIntakeService {
       return { skipped: 'content_too_long' };
     }
 
-    const intent = await this.classifier.classify(subject, body);
+    const intent = await this.classifier.classify(subject, body, emailId);
+    this.logger.log({ event: 'email_classified', emailId, intent });
     if (intent === 'ignore_unrelated') {
       return { intent };
     }
 
-    const rawExtraction = await this.extractor.extract(subject, body);
-    this.logger.log({ event: 'shipment_extracted', emailId, rawExtraction });
-
-    const result = await this.quotes.process(rawExtraction, sender);
+    const rawExtraction = await this.extractor.extract(subject, body, emailId);
+    const result = await this.quotes.process(rawExtraction, sender, emailId);
     if ('handoff' in result) {
-      this.emailService.sendEmail(result.handoff);
+      this.emailService.sendEmail(result.handoff, emailId);
     }
     return { intent, ...result };
   }

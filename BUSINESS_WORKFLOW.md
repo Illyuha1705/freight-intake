@@ -12,7 +12,7 @@ Classification covers any freight mode. The demo prepares air freight requests f
 2. **Extract shipment facts.** For `quote_request`, extract the origin, destination, total weight, and package dimensions. Capture the transport mode if explicitly stated. Keep the original route wording and the source phrases for measurements. Use null for missing facts. The extraction schema lists weight and dimension units separately. The backend checks for a route, positive measurements, and present units. A complete request within the supported scope returns `ready_for_pricing` with a validated `pricingRequest` for a future rate or route lookup.
 3. **Explain the issues.** Give the model the issues collected by the backend. It writes either a short clarification email for the sender or a review summary for the coordinator. The backend selects the recipient before drafting. It passes the draft and recipient to the mock sender and saves them with the outcome.
 
-`QuoteIntakeService` parses the stored email, classifies it, and logs the model's shipment JSON with the email ID before sending the data to `QuoteProcessingService` in the `shipments` module. The shipment service normalizes and validates the details, collects issues, and selects the recipient before requesting a draft. Intake passes the draft to `EmailService` in the `emails` module, where the demo simulates delivery. The worker saves the result on the inbound email record in PostgreSQL.
+`QuoteIntakeService` parses the stored email, classifies it, and passes the original shipment extraction to `QuoteProcessingService` in the `shipments` module. The shipment service normalizes and validates the details, collects issues, and selects the recipient before requesting a draft. Intake passes the draft to `EmailService` in the `emails` module, where the demo simulates delivery. The worker saves the result on the inbound email record in PostgreSQL.
 
 ## Required shipment details
 
@@ -38,7 +38,7 @@ Prompt templates live in [src/llm/templates](src/llm/templates). JSON response s
 
 - Each call combines the shared `assistant-instructions.md` with a task-specific Markdown prompt. It passes the current step's data as a separate input.
 - Each call sends a JSON Schema to the provider to describe the expected response. TypeScript types come from `json-schema-to-ts`.
-- The LLM client returns the decoded response as received. Intake logs the original shipment object so it can be inspected independently of the processed result.
+- The LLM client logs the decoded JSON for each completed call as `rawOutput`, with the `emailId` and response schema. It returns the same values for the backend services to process.
 - Backend services read the fields they need when processing the result. The shipment service normalizes numeric strings and unit aliases, validates shipment details, and builds the pricing request. The repository saves the processed outcome as JSON in PostgreSQL.
 - Use only facts stated for the shipment. Keep total weight distinct from weight per package and preserve the original measurement units.
 - In the third round, use the issue list to explain the result. The backend owns issue types and routing.

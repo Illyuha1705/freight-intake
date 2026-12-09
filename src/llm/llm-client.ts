@@ -3,6 +3,7 @@ export interface StructuredRequest {
   schema: Record<string, unknown>;
   promptFile: URL;
   input: string;
+  emailId?: string;
 }
 
 export abstract class LlmClient {

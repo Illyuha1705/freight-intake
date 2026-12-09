@@ -44,6 +44,7 @@ export class AiSdkLlmClient implements LlmClient {
       }
       this.logger.warn({
         event: 'llm_fallback',
+        emailId: request.emailId,
         schema: request.schemaName,
         primary: primary.provider,
         fallback: fallback.provider,
@@ -66,27 +67,44 @@ export class AiSdkLlmClient implements LlmClient {
     request: StructuredRequest,
     instructions: string,
   ): Promise<unknown> {
-    this.logger.log({ event: 'llm_attempt', provider: target.provider, schema: request.schemaName });
-    const result = await generateText({
-      model: target.model,
-      system: instructions,
-      prompt: request.input,
-      maxRetries: 0,
-      abortSignal: AbortSignal.timeout(20_000),
-      providerOptions: { openai: { store: false } },
-      output: Output.object({ name: request.schemaName, schema: jsonSchema(request.schema) }),
-    }).catch((error: unknown) => {
-      if (NoObjectGeneratedError.isInstance(error) && error.finishReason === 'content-filter') {
-        throw new LlmRefusalError('The model declined to produce an answer', { cause: error });
+    const call = { emailId: request.emailId, provider: target.provider, schema: request.schemaName };
+    const startedAt = Date.now();
+    this.logger.log({ event: 'llm_attempt', ...call });
+    try {
+      const result = await generateText({
+        model: target.model,
+        system: instructions,
+        prompt: request.input,
+        maxRetries: 0,
+        abortSignal: AbortSignal.timeout(20_000),
+        providerOptions: { openai: { store: false } },
+        output: Output.object({ name: request.schemaName, schema: jsonSchema(request.schema) }),
+      });
+      if (result.finishReason === 'content-filter') {
+        throw new LlmRefusalError('The model declined to produce an answer');
       }
-      throw error;
-    });
-    if (result.finishReason === 'content-filter') {
-      throw new LlmRefusalError('The model declined to produce an answer');
+      if (result.finishReason === 'length') {
+        throw new Error('The model returned an incomplete structured response');
+      }
+      const rawOutput = result.output;
+      this.logger.log({
+        event: 'llm_completed',
+        ...call,
+        durationMs: Date.now() - startedAt,
+        rawOutput,
+      });
+      return rawOutput;
+    } catch (error) {
+      const failure = NoObjectGeneratedError.isInstance(error) && error.finishReason === 'content-filter'
+        ? new LlmRefusalError('The model declined to produce an answer', { cause: error })
+        : error;
+      this.logger.warn({
+        event: 'llm_failed',
+        ...call,
+        durationMs: Date.now() - startedAt,
+        error: failure instanceof Error ? failure.name : 'UnknownError',
+      });
+      throw failure;
     }
-    if (result.finishReason === 'length') {
-      throw new Error('The model returned an incomplete structured response');
-    }
-    return result.output;
   }
 }
