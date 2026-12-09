@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { outputValidator } from '../llm/output-validator.js';
-import { shipmentDetailsSchema, type DimensionUnit, type ShipmentDetails, type WeightUnit } from './shipment-details.schema.js';
+import type { DimensionUnit, ShipmentDetails, WeightUnit } from '../llm/schemas/shipment-details.schema.js';
 
 export interface ShipmentIssue {
   type: 'missing_details' | 'unsupported';
@@ -17,14 +16,30 @@ export interface PricingRequest {
 
 type ShipmentValidation = { pricingRequest: PricingRequest } | { issues: ShipmentIssue[] };
 
-const validateShipmentDetails = outputValidator.compile<ShipmentDetails>(shipmentDetailsSchema);
 const decimalNumber = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 
-function normalizeNumber(value: unknown): unknown {
-  if (typeof value === 'string' && decimalNumber.test(value.trim())) {
-    return Number(value);
+function normalizeNumber(value: unknown): number | null {
+  const number = typeof value === 'string' && decimalNumber.test(value.trim()) ? Number(value) : value;
+  return typeof number === 'number' && Number.isFinite(number) ? number : null;
+}
+
+function readText(value: unknown): string | null {
+  return typeof value === 'string' ? value : null;
+}
+
+function normalizeTransportMode(value: unknown): ShipmentDetails['transportMode'] {
+  switch (value) {
+    case null:
+    case undefined:
+      return null;
+    case 'air':
+    case 'ocean':
+    case 'road':
+    case 'rail':
+      return value;
+    default:
+      return 'other';
   }
-  return value;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -47,9 +62,9 @@ const dimensionUnitAliases = {
   ft: ['foot', 'feet', "'", '′'],
 } satisfies Record<DimensionUnit, readonly string[]>;
 
-function normalizeUnit<Unit extends string>(value: unknown, aliases: Record<Unit, readonly string[]>): unknown {
+function normalizeUnit<Unit extends string>(value: unknown, aliases: Record<Unit, readonly string[]>): Unit | null {
   if (typeof value !== 'string') {
-    return value;
+    return null;
   }
   const input = value.trim().toLowerCase().replace(/\.$/, '');
   const units = Object.keys(aliases) as Unit[];
@@ -58,31 +73,29 @@ function normalizeUnit<Unit extends string>(value: unknown, aliases: Record<Unit
 
 @Injectable()
 export class ShipmentValidator {
-  parseExtraction(output: unknown): ShipmentDetails {
-    let normalized = output;
-    if (isRecord(output)) {
-      const { totalWeight, dimensions } = output;
-      normalized = {
-        ...output,
-        totalWeight: isRecord(totalWeight) ? {
-          ...totalWeight,
-          value: normalizeNumber(totalWeight.value),
-          unit: normalizeUnit(totalWeight.unit, weightUnitAliases),
-        } : totalWeight,
-        dimensions: isRecord(dimensions) ? {
-          ...dimensions,
-          length: normalizeNumber(dimensions.length),
-          width: normalizeNumber(dimensions.width),
-          height: normalizeNumber(dimensions.height),
-          unit: normalizeUnit(dimensions.unit, dimensionUnitAliases),
-        } : dimensions,
-      };
+  normalizeExtraction(output: unknown): ShipmentDetails {
+    if (!isRecord(output)) {
+      throw new Error('Shipment extraction must be an object');
     }
 
-    if (!validateShipmentDetails(normalized)) {
-      throw new Error('Invalid shipment details');
-    }
-    return normalized;
+    const { transportMode, origin, destination, totalWeight, dimensions } = output;
+    return {
+      transportMode: normalizeTransportMode(transportMode),
+      origin: readText(origin),
+      destination: readText(destination),
+      totalWeight: isRecord(totalWeight) ? {
+        value: normalizeNumber(totalWeight.value),
+        unit: normalizeUnit(totalWeight.unit, weightUnitAliases),
+        source: readText(totalWeight.source) ?? '',
+      } : null,
+      dimensions: isRecord(dimensions) ? {
+        length: normalizeNumber(dimensions.length),
+        width: normalizeNumber(dimensions.width),
+        height: normalizeNumber(dimensions.height),
+        unit: normalizeUnit(dimensions.unit, dimensionUnitAliases),
+        source: readText(dimensions.source) ?? '',
+      } : null,
+    };
   }
 
   validate(shipment: ShipmentDetails): ShipmentValidation {

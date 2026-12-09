@@ -75,7 +75,8 @@ try {
       const sendEmail = t.mock.method(emailSender, 'sendEmail', (message) => {
         const lastCall = completed.at(-1);
         assert.equal(lastCall?.stage, 'issue_message');
-        assert.equal(message.draft, lastCall.result);
+        assert.equal(typeof lastCall.result?.message, 'string');
+        assert.equal(message.draft, lastCall.result.message.trim());
         send(message);
       });
       const actual = await intake.process(email);

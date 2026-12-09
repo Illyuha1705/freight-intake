@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { LlmClient } from '../../llm/llm-client.js';
-import { issueMessageSchema, parseIssueMessage } from './issue-message.schema.js';
+import { issueMessageSchema } from '../../llm/schemas/issue-message.schema.js';
 import type { ShipmentIssue } from '../shipment-validator.js';
 
 type IssueRecipient = 'sender' | 'coordinator';
@@ -13,13 +13,20 @@ export class IssueHumanizer {
 
   async humanize(recipient: IssueRecipient, issues: ShipmentIssue[]): Promise<string> {
     try {
-      return await this.llmClient.generate({
+      const output = await this.llmClient.generate({
         schemaName: 'issue_message',
         schema: issueMessageSchema,
-        promptFile: new URL('./issue-humanizer.md', import.meta.url),
+        promptFile: new URL('../../llm/templates/issue-humanizer.md', import.meta.url),
         input: JSON.stringify({ recipient, issues }),
-        parseOutput: parseIssueMessage,
       });
+
+      if (typeof output === 'object' && output !== null && 'message' in output && typeof output.message === 'string') {
+        const draft = output.message.trim();
+        if (draft) {
+          return draft;
+        }
+      }
+      throw new Error('Invalid issue message');
     } catch {
       this.logger.warn({ event: 'issue_message_template_used', recipient });
       const heading = recipient === 'sender'

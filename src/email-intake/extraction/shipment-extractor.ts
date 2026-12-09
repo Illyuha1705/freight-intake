@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { LlmClient } from '../../llm/llm-client.js';
-import { shipmentDetailsSchema } from '../../shipments/shipment-details.schema.js';
+import { shipmentDetailsSchema } from '../../llm/schemas/shipment-details.schema.js';
 
 @Injectable()
 export class ShipmentExtractor {
@@ -10,7 +10,7 @@ export class ShipmentExtractor {
     return this.llmClient.generate({
       schemaName: 'shipment_details',
       schema: shipmentDetailsSchema,
-      promptFile: new URL('./shipment-extractor.md', import.meta.url),
+      promptFile: new URL('../../llm/templates/shipment-extractor.md', import.meta.url),
       input: JSON.stringify({ subject, body }),
     });
   }

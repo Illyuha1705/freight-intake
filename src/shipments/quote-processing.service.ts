@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { ShipmentDetails } from './shipment-details.schema.js';
+import type { ShipmentDetails } from '../llm/schemas/shipment-details.schema.js';
 import { IssueHumanizer } from './issues/issue-humanizer.js';
 import { ShipmentValidator, type PricingRequest, type ShipmentIssue } from './shipment-validator.js';
 
@@ -24,7 +24,7 @@ export class QuoteProcessingService {
   ) {}
 
   async process(rawExtraction: unknown, sender: string): Promise<QuoteProcessingResult> {
-    const shipment = this.validator.parseExtraction(rawExtraction);
+    const shipment = this.validator.normalizeExtraction(rawExtraction);
     const validation = this.validator.validate(shipment);
     if ('pricingRequest' in validation) {
       return { status: 'ready_for_pricing', shipment, pricingRequest: validation.pricingRequest };

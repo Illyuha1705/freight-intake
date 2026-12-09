@@ -34,12 +34,16 @@ The backend saves structured JSON with the outcome and any extracted facts, issu
 
 ## Context for the model
 
+Prompt templates live in [src/llm/templates](src/llm/templates). JSON response schemas live in [src/llm/schemas](src/llm/schemas).
+
 - Each call combines the shared `assistant-instructions.md` with a task-specific Markdown prompt. It passes the current step's data as a separate input.
-- Each response uses a JSON Schema shared with Ajv. TypeScript types come from `json-schema-to-ts`. The shipment validator normalizes numeric strings and unit aliases after intake logs the model output.
+- Each call sends a JSON Schema to the provider to describe the expected response. TypeScript types come from `json-schema-to-ts`.
+- The LLM client returns the decoded response as received. Intake logs the original shipment object so it can be inspected independently of the processed result.
+- Backend services read the fields they need when processing the result. The shipment service normalizes numeric strings and unit aliases, validates shipment details, and builds the pricing request. The repository saves the processed outcome as JSON in PostgreSQL.
 - Use only facts stated for the shipment. Keep total weight distinct from weight per package and preserve the original measurement units.
 - In the third round, use the issue list to explain the result. The backend owns issue types and routing.
 
-Model fallback applies independently to each call. If classification, extraction, or shipment normalization fails, the worker keeps the email pending. If explanation fails, use a template based on the verified issues.
+Model fallback applies independently to provider calls. Backend processing happens after that fallback. If classification, extraction, or shipment normalization fails, the worker keeps the email pending. If explanation fails, use a template based on the verified issues.
 
 ## Acceptance examples
 
