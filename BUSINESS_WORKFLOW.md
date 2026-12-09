@@ -10,7 +10,7 @@ Classification covers any freight mode. The demo prepares air freight requests f
 
 1. **Classify the email.** Return one value in `intent`. Use `quote_request` for a request to ship freight or get a freight quote, regardless of transport mode or missing details. Use `ignore_unrelated` for other emails and stop processing.
 2. **Extract shipment facts.** For `quote_request`, extract the origin, destination, total weight, and package dimensions. Capture the transport mode if explicitly stated. Keep the original route wording and the source phrases for measurements. Use null for missing facts. The extraction schema lists weight and dimension units separately. The backend checks for a route, positive measurements, and present units. A complete request within the supported scope returns `ready_for_pricing` with a validated `pricingRequest` for a future rate or route lookup.
-3. **Explain the issues.** Give the model the issues collected by the backend. It writes either a short clarification email for the sender or a review summary for the coordinator. The backend selects the recipient before drafting. It passes the draft and recipient to the mock sender and saves them with the outcome.
+3. **Explain the issues.** Log the full issue list from the backend and give it to the model. The model writes a short clarification draft for the sender or a review draft for the coordinator, covering each issue. The backend selects the recipient before drafting. The mock sender logs the finished draft and recipient role, and the worker saves them with the outcome.
 
 `QuoteIntakeService` parses the stored email, classifies it, and passes the original shipment extraction to `QuoteProcessingService` in the `shipments` module. The shipment service normalizes and validates the details, collects issues, and selects the recipient before requesting a draft. Intake passes the draft to `EmailService` in the `emails` module, where the demo simulates delivery. The worker saves the result on the inbound email record in PostgreSQL.
 
@@ -30,7 +30,7 @@ Classification covers any freight mode. The demo prepares air freight requests f
 | `missing_details` | A required field or measurement unit is missing or unusable. | Save a clarification draft addressed to the original sender. |
 | `unsupported` | The request asks for a service the system cannot handle, such as ocean freight in the air freight MVP. | Save the unsupported issue and a draft for the coordinator to review. This takes priority when the same request also has missing details. |
 
-The backend saves structured JSON with the outcome and any extracted facts, issues, and draft. Sender drafts include the original sender address. Coordinator drafts identify the coordinator role.
+The backend saves structured JSON with the outcome, a human-readable `summary`, and any extracted facts, issues, and draft. The summary explains the result for the reviewer and also appears in the final log entry. Sender drafts include the original sender address. Coordinator drafts identify the coordinator role.
 
 ## Context for the model
 

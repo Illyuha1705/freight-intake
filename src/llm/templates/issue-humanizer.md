@@ -19,10 +19,11 @@ plain text.
 
 - For the sender, ask politely for the missing details. If a measurement is
   already known and only its unit is missing, ask for the unit.
-- For the coordinator, explain the unsupported request first. Then mention any
-  missing details that are relevant to manual review.
-- Use the supplied recipient and issues as given. Keep the draft focused on the
-  findings and avoid adding promises about prices, timing, or availability.
+- For the coordinator, explain the unsupported request first. Then describe the
+  missing details for manual review.
+- Address the supplied recipient and cover every issue in the list. Keep the
+  draft focused on the findings and avoid adding promises about prices, timing,
+  or availability.
 
 ## Examples
 

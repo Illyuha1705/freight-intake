@@ -25,7 +25,7 @@ The app emits JSON logs with an `emailId` from PostgreSQL. Filter by that ID to 
 docker compose logs app | grep -F '"emailId":"1"'
 ```
 
-`mail_intake_attempt` starts each processing attempt. For each provider call, find `llm_attempt` followed by `llm_completed` or `llm_failed`, with the stage, provider, and elapsed time on completion or failure. A fallback adds an `llm_fallback` event. In `llm_completed`, `rawOutput` shows the model's decoded JSON before backend processing. Use `schema` to distinguish the classification, shipment extraction, and draft. `shipment_validated` records the outcome and issue count. `mail_intake_result` confirms the result was saved, while `mail_intake_failed` records a failed attempt.
+`mail_intake_attempt` starts each processing attempt. For each provider call, find `llm_attempt` followed by `llm_completed` or `llm_failed`, with the stage, provider, and elapsed time on completion or failure. A fallback adds an `llm_fallback` event. In `llm_completed`, `rawOutput` shows the model's decoded JSON before backend processing. Use `schema` to distinguish the classification, shipment extraction, and draft. `shipment_validated` records the outcome and all issues before the drafting call. `mock_email_send` records the selected recipient role and the finished draft. `mail_intake_result` confirms the result was saved and includes its human-readable `summary`. `mail_intake_failed` records a failed attempt.
 
 To inspect the stored message and result, run this from the repository root.
 

@@ -1,6 +1,7 @@
 {
   "intent": "quote_request",
   "status": "ready_for_pricing",
+  "summary": "The shipment details are complete and the request is ready for pricing.",
   "shipment": {
     "transportMode": "air",
     "origin": "JFK",

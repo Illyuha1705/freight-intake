@@ -1,6 +1,7 @@
 {
   "intent": "quote_request",
   "status": "unsupported",
+  "summary": "Requested transport mode: ocean. The demo supports air freight. The request still needs the total shipment weight with its unit and the package length, width, and height with their unit. A draft is ready for coordinator review.",
   "shipment": {
     "transportMode": "ocean",
     "origin": "New York",

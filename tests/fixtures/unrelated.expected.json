@@ -1,3 +1,4 @@
 {
-  "intent": "ignore_unrelated"
+  "intent": "ignore_unrelated",
+  "summary": "The email is unrelated to a new freight request."
 }

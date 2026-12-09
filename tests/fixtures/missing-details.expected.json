@@ -1,6 +1,7 @@
 {
   "intent": "quote_request",
   "status": "missing_details",
+  "summary": "The request still needs the total shipment weight with its unit. A clarification draft is ready for the sender.",
   "shipment": {
     "transportMode": "air",
     "origin": "JFK",
