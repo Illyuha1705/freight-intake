@@ -6,8 +6,8 @@
     "transportMode": "air",
     "origin": "JFK",
     "destination": "FRA",
-    "totalWeight": { "value": 620, "unit": "kg" },
-    "dimensions": { "length": 80, "width": 60, "height": 50, "unit": "cm" }
+    "totalWeight": { "value": 620, "unit": "kg", "source": "Total shipment weight: 620 kg" },
+    "dimensions": { "length": 80, "width": 60, "height": 50, "unit": "cm", "source": "Package dimensions: 80 x 60 x 50 cm" }
   },
   "pricingRequest": {
     "transportMode": "air",

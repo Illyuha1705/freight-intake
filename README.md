@@ -81,7 +81,7 @@ For Azure, use the resource's OpenAI v1 base URL, such as `https://your-resource
 npm run test:unit
 ```
 
-These Vitest tests run with local fixtures and mocked HTTP responses. They verify measurement normalization, missing fields, routing priority, model selection, provider fallback, and refusal handling. The unit suite requires Node.js and the installed npm dependencies.
+These Vitest tests run with local fixtures and mocked HTTP responses. They verify fixture schemas, measurement normalization, missing fields, routing priority, model selection, provider fallback, and refusal handling. The unit suite requires Node.js and the installed npm dependencies.
 
 ### Online integration tests
 
@@ -89,7 +89,7 @@ These Vitest tests run with local fixtures and mocked HTTP responses. They verif
 npm run test:llm -- relevant unrelated
 ```
 
-The [online Vitest cases](tests/llm) pass raw [EML fixtures](tests/fixtures) to the production intake service and make live LLM calls with the provider configured in `.env`. They compare normalized results against the corresponding `.expected.json` files and check model step order and draft handoff. The wording in the draft may vary. The tests use in-memory emails and simulated delivery.
+The [online Vitest cases](tests/llm) pass raw [EML fixtures](tests/fixtures) to the production intake service and make live LLM calls with the provider configured in `.env`. They check each decoded model response against its JSON Schema and compare the final result with the corresponding `.expected.json` file. They also check step order and draft handoff. Source phrases and drafts must contain text and may vary in wording. The tests use in-memory emails and simulated delivery.
 
 Run all four scenarios with `npm run test:llm`, or select one by name such as `missing-details` or `unsupported`. The two-scenario command makes three LLM calls without fallback.
 

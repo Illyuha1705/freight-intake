@@ -4,36 +4,27 @@ import { NestFactory } from '@nestjs/core';
 import { expect, vi } from 'vitest';
 import { AppModule } from '../../dist/app.module.js';
 import { EmailService } from '../../dist/emails/email.service.js';
-import { LlmClient } from '../../dist/llm/llm-client.js';
+import { LlmClient, type StructuredRequest } from '../../dist/llm/llm-client.js';
 import { LlmConfig } from '../../dist/llm/llm-config.js';
 import { QuoteIntakeService } from '../../dist/email-intake/quote-intake.service.js';
+import { expectJsonSchema } from '../expect-json-schema.js';
 
-type IntakeResult = Awaited<ReturnType<QuoteIntakeService['process']>>;
+type FixtureResult = Extract<Awaited<ReturnType<QuoteIntakeService['process']>>, { intent: string }>;
 
-function measurementValues<T extends { source: string }>(measurement: T | null) {
-  if (!measurement) {
-    return null;
+function expectedResult(fixture: FixtureResult) {
+  if (!('shipment' in fixture)) {
+    return fixture;
   }
-  const { source, ...values } = measurement;
-  expect(source.trim(), 'An extracted measurement should include source evidence').not.toBe('');
-  return values;
-}
-
-function comparableResult(result: IntakeResult) {
-  if (!('shipment' in result)) {
-    return result;
-  }
+  const { totalWeight, dimensions } = fixture.shipment;
   const shipment = {
-    ...result.shipment,
-    totalWeight: measurementValues(result.shipment.totalWeight),
-    dimensions: measurementValues(result.shipment.dimensions),
+    ...fixture.shipment,
+    totalWeight: totalWeight && { ...totalWeight, source: expect.stringMatching(/\S/) },
+    dimensions: dimensions && { ...dimensions, source: expect.stringMatching(/\S/) },
   };
-  if (!('handoff' in result)) {
-    return { ...result, shipment };
+  if (!('handoff' in fixture)) {
+    return { ...fixture, shipment };
   }
-  const { draft, ...recipient } = result.handoff;
-  expect(draft.trim(), 'The handoff should include a draft').not.toBe('');
-  return { ...result, shipment, handoff: recipient };
+  return { ...fixture, shipment, handoff: { ...fixture.handoff, draft: expect.stringMatching(/\S/) } };
 }
 
 export async function verifyLlmFixture(name: string): Promise<void> {
@@ -41,12 +32,12 @@ export async function verifyLlmFixture(name: string): Promise<void> {
     readFile(new URL(`../fixtures/${name}.eml`, import.meta.url)),
     readFile(new URL(`../fixtures/${name}.expected.json`, import.meta.url), 'utf8'),
   ]);
-  const expected = JSON.parse(expectedJson);
+  const expected: FixtureResult = JSON.parse(expectedJson);
   const expectedStages = ['email_intent'];
   if (expected.intent === 'quote_request') {
     expectedStages.push('shipment_details');
   }
-  if (expected.handoff) {
+  if ('handoff' in expected) {
     expectedStages.push('issue_message');
   }
 
@@ -59,26 +50,32 @@ export async function verifyLlmFixture(name: string): Promise<void> {
     const llm = app.get(LlmClient);
     const emailService = app.get(EmailService);
 
-    const completed: Array<{ stage: string; result: unknown }> = [];
+    const completed: Array<{ request: StructuredRequest; result: unknown }> = [];
     const generate = llm.generate.bind(llm);
     vi.spyOn(llm, 'generate').mockImplementation(async (request) => {
       const result = await generate(request);
-      completed.push({ stage: request.schemaName, result });
+      completed.push({ request, result: structuredClone(result) });
       return result;
     });
 
     const send = emailService.sendEmail.bind(emailService);
     const sendEmail = vi.spyOn(emailService, 'sendEmail').mockImplementation((message, emailId) => {
       const lastCall = completed.at(-1);
-      expect(lastCall).toMatchObject({ stage: 'issue_message', result: { message: expect.any(String) } });
+      expect(lastCall).toMatchObject({
+        request: { schemaName: 'issue_message' },
+        result: { message: expect.any(String) },
+      });
       const { message: draft } = lastCall!.result as { message: string };
       expect(message.draft).toBe(draft.trim());
       send(message, emailId);
     });
 
     const actual = await intake.process(email);
-    expect(comparableResult(actual)).toStrictEqual(expected);
-    expect(completed.map(({ stage }) => stage)).toEqual(expectedStages);
+    expect(completed.map(({ request }) => request.schemaName)).toEqual(expectedStages);
+    for (const { request, result } of completed) {
+      expectJsonSchema(request.schema, result, request.schemaName);
+    }
+    expect(actual).toStrictEqual(expectedResult(expected));
     const sentDrafts = sendEmail.mock.calls.map(([handoff]) => handoff);
     expect(sentDrafts).toEqual('handoff' in actual ? [actual.handoff] : []);
   } finally {

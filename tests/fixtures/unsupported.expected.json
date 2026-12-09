@@ -14,5 +14,8 @@
     { "type": "missing_details", "message": "Total shipment weight with its unit" },
     { "type": "missing_details", "message": "Package length, width, and height with their unit" }
   ],
-  "handoff": { "recipient": "coordinator" }
+  "handoff": {
+    "recipient": "coordinator",
+    "draft": "Please review this ocean freight request. The total weight and package dimensions are still needed, including their units."
+  }
 }

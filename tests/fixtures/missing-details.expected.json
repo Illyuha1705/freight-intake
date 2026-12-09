@@ -7,10 +7,14 @@
     "origin": "JFK",
     "destination": "FRA",
     "totalWeight": null,
-    "dimensions": { "length": 80, "width": 60, "height": 50, "unit": "cm" }
+    "dimensions": { "length": 80, "width": 60, "height": 50, "unit": "cm", "source": "Package dimensions: 80 x 60 x 50 cm" }
   },
   "issues": [
     { "type": "missing_details", "message": "Total shipment weight with its unit" }
   ],
-  "handoff": { "recipient": "sender", "email": "customer@example.test" }
+  "handoff": {
+    "recipient": "sender",
+    "email": "customer@example.test",
+    "draft": "Please provide the total weight of the shipment, including the unit of measurement."
+  }
 }

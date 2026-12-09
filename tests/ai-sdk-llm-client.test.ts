@@ -29,16 +29,17 @@ const request = {
   input: JSON.stringify({ subject: 'Cargo to Helsinki', body: 'Please quote transport for a sample crate.' }),
 };
 const intent = { intent: 'quote_request' };
+const outputFormat = { type: 'json_schema', name: 'email_intent', schema: emailIntentSchema, strict: true };
 
 const openAiRequest = {
   url: 'https://api.openai.com/v1/responses',
   model: openAiEnv.OPENAI_MODEL,
-  schema: 'email_intent',
+  format: outputFormat,
 };
 const azureRequest = {
   url: 'https://azure.example.test/openai/v1/responses',
   model: azureEnv.AZURE_OPENAI_DEPLOYMENT,
-  schema: 'email_intent',
+  format: outputFormat,
 };
 
 function createClient(env: Record<string, string>) {
@@ -50,10 +51,10 @@ function createClient(env: Record<string, string>) {
 }
 
 function mockProviderResponses(...responses: Response[]) {
-  const requests: Array<{ url: string; model: string; schema: string }> = [];
+  const requests: Array<{ url: string; model: string; format: unknown }> = [];
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (url, options) => {
     const body = JSON.parse(String(options?.body));
-    requests.push({ url: String(url), model: body.model, schema: body.text.format.name });
+    requests.push({ url: String(url), model: body.model, format: body.text.format });
     const response = responses.shift();
     if (!response) {
       throw new Error('Unexpected provider call');
