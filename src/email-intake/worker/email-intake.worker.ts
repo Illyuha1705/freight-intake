@@ -1,6 +1,5 @@
 import { Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
-import { IntakeConfig } from '../intake-config.js';
-import { ImapMailbox } from '../mailbox/imap-mailbox.js';
+import { DataSource } from 'typeorm';
 import { QuoteIntakeService } from '../quote-intake.service.js';
 import { InboundEmailRepository } from '../storage/inbound-email.repository.js';
 
@@ -14,16 +13,13 @@ export class EmailIntakeWorker implements OnApplicationBootstrap, OnModuleDestro
   private stopping = false;
 
   constructor(
-    private readonly config: IntakeConfig,
-    private readonly mailbox: ImapMailbox,
+    private readonly database: DataSource,
     private readonly intake: QuoteIntakeService,
     private readonly emails: InboundEmailRepository,
   ) {}
 
-  async onApplicationBootstrap(): Promise<void> {
-    if (this.config.enabled) {
-      this.config.getMailboxOptions();
-      await this.emails.initialize();
+  onApplicationBootstrap(): void {
+    if (this.database.isInitialized) {
       this.logger.log({ event: 'mail_intake_started', pollIntervalMs });
       this.activePoll = this.poll();
     }
@@ -36,12 +32,6 @@ export class EmailIntakeWorker implements OnApplicationBootstrap, OnModuleDestro
   }
 
   async runOnce(): Promise<void> {
-    try {
-      await this.mailbox.importNewEmails();
-    } catch (error) {
-      this.logger.error({ event: 'mailbox_poll_failed', error: this.errorName(error) });
-    }
-
     for (const email of await this.emails.findPending()) {
       if (this.stopping) {
         break;
@@ -49,9 +39,9 @@ export class EmailIntakeWorker implements OnApplicationBootstrap, OnModuleDestro
       try {
         const result = await this.intake.process(email.source);
         await this.emails.complete(email.id, result);
-        this.logger.log({ event: 'mail_intake_result', emailId: email.id, uid: email.uid, ...result });
+        this.logger.log({ event: 'mail_intake_result', emailId: email.id, ...result });
       } catch (error) {
-        this.logger.error({ event: 'mail_intake_failed', emailId: email.id, uid: email.uid, error: this.errorName(error) });
+        this.logger.error({ event: 'mail_intake_failed', emailId: email.id, error: this.errorName(error) });
       }
     }
   }

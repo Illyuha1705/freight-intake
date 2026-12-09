@@ -2,7 +2,7 @@
 
 ## Business case
 
-A freight desk receives customer emails asking to ship cargo or get a quote. The agent takes one plain-text email and its sender address. It prepares a complete air freight request for pricing, asks the sender for missing information, or passes unsupported requests to the coordinator.
+A freight desk receives customer emails asking to ship cargo or get a quote. The demo starts with two plain-text emails seeded in PostgreSQL. One asks for an air freight quote and the other asks to reschedule a meeting. The agent reads each stored message and its sender address. It prepares a complete air freight request for pricing, asks the sender for missing information, or passes unsupported requests to the coordinator.
 
 Classification covers any freight mode. The first version processes airport-to-airport air freight requests. Customers can reply to clarification emails with the requested information.
 

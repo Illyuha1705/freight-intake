@@ -13,12 +13,12 @@ export class EmailClassifier {
   constructor(private readonly llmClient: LlmClient) {}
 
   async classify(subject: string, body: string): Promise<EmailIntent> {
-    const output = await this.llmClient.generate({
+    return this.llmClient.generate({
       schemaName: 'email_intent',
       schema: emailIntentSchema,
       instructions: classificationInstructions,
       input: JSON.stringify({ subject, body }),
+      parseOutput: parseEmailIntent,
     });
-    return parseEmailIntent(output);
   }
 }
