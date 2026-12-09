@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from '../dist/app.module.js';
-import { MockEmailSender } from '../dist/email-intake/issues/mock-email-sender.js';
+import { EmailService } from '../dist/emails/email.service.js';
 import { LlmClient } from '../dist/llm/llm-client.js';
 import { LlmConfig } from '../dist/llm/llm-config.js';
 import { QuoteIntakeService } from '../dist/email-intake/quote-intake.service.js';
@@ -46,7 +46,7 @@ try {
   app.get(LlmConfig).getProviders();
   const intake = app.get(QuoteIntakeService);
   const llm = app.get(LlmClient);
-  const emailSender = app.get(MockEmailSender);
+  const emailService = app.get(EmailService);
 
   for (const name of selected) {
     await test(name, async (t) => {
@@ -71,8 +71,8 @@ try {
         return result;
       });
 
-      const send = emailSender.sendEmail.bind(emailSender);
-      const sendEmail = t.mock.method(emailSender, 'sendEmail', (message) => {
+      const send = emailService.sendEmail.bind(emailService);
+      const sendEmail = t.mock.method(emailService, 'sendEmail', (message) => {
         const lastCall = completed.at(-1);
         assert.equal(lastCall?.stage, 'issue_message');
         assert.equal(typeof lastCall.result?.message, 'string');

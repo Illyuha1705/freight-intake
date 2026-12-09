@@ -1,11 +1,8 @@
 import { Injectable } from '@nestjs/common';
+import type { EmailHandoff } from '../emails/email.service.js';
 import type { ShipmentDetails } from '../llm/schemas/shipment-details.schema.js';
 import { IssueHumanizer } from './issues/issue-humanizer.js';
 import { ShipmentValidator, type PricingRequest, type ShipmentIssue } from './shipment-validator.js';
-
-export type EmailHandoff =
-  | { recipient: 'sender'; email: string; draft: string }
-  | { recipient: 'coordinator'; draft: string };
 
 export type QuoteProcessingResult =
   | { status: 'ready_for_pricing'; shipment: ShipmentDetails; pricingRequest: PricingRequest }

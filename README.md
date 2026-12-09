@@ -17,7 +17,7 @@ Compose applies the initial migration. The seed creates `quotes@example.test` an
 | Air freight quote | `quote_request` and `ready_for_pricing` | 2 |
 | Tomorrow's meeting | `ignore_unrelated` | 1 |
 
-A freight request with missing details or an explicitly unsupported mode adds a third call to draft a message. A ready shipment produces a validated `pricingRequest` for a downstream rate or route lookup. For issues, the mock sender logs `mock_email_send`. PostgreSQL stores the result and its pricing request or draft in `inbound_emails.result`. The sender is the recipient for missing details. An unsupported mode takes priority and routes the draft to the coordinator.
+A freight request with missing details or an explicitly unsupported mode adds a third call to draft a message. A ready shipment produces a validated `pricingRequest` for a downstream rate or route lookup. For issues, `EmailService` simulates delivery and logs `mock_email_send`. PostgreSQL stores the result and its pricing request or draft in `inbound_emails.result`. The sender is the recipient for missing details. An unsupported mode takes priority and routes the draft to the coordinator.
 
 The app emits JSON logs. Run `docker compose logs app` and find `shipment_extracted` by `emailId` to inspect the model's shipment JSON before normalization in the `shipments` module.
 

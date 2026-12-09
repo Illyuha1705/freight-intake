@@ -1,9 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { simpleParser } from 'mailparser';
+import { EmailService } from '../emails/email.service.js';
 import { QuoteProcessingService, type QuoteProcessingResult } from '../shipments/quote-processing.service.js';
 import { EmailClassifier } from './classification/email-classifier.js';
 import { ShipmentExtractor } from './extraction/shipment-extractor.js';
-import { MockEmailSender } from './issues/mock-email-sender.js';
 
 type IntakeResult =
   | { skipped: 'message_too_large' | 'missing_sender_or_content' | 'content_too_long' }
@@ -18,7 +18,7 @@ export class QuoteIntakeService {
     private readonly classifier: EmailClassifier,
     private readonly extractor: ShipmentExtractor,
     private readonly quotes: QuoteProcessingService,
-    private readonly emailSender: MockEmailSender,
+    private readonly emailService: EmailService,
   ) {}
 
   async process(source: Buffer | null, emailId?: string): Promise<IntakeResult> {
@@ -47,7 +47,7 @@ export class QuoteIntakeService {
 
     const result = await this.quotes.process(rawExtraction, sender);
     if ('handoff' in result) {
-      this.emailSender.sendEmail(result.handoff);
+      this.emailService.sendEmail(result.handoff);
     }
     return { intent, ...result };
   }
