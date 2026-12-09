@@ -1,0 +1,14 @@
+From: customer@example.test
+To: quotes@example.test
+Date: Tue, 08 Dec 2026 10:00:00 +0000
+Subject: Air freight quote
+Message-ID: <relevant@example.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+
+Please quote air freight.
+
+Origin: JFK
+Destination: FRA
+Total shipment weight: 620 kg
+Package dimensions: 80 x 60 x 50 cm

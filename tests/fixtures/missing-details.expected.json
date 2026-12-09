@@ -1,0 +1,15 @@
+{
+  "intent": "quote_request",
+  "status": "missing_details",
+  "shipment": {
+    "transportMode": "air",
+    "origin": "JFK",
+    "destination": "FRA",
+    "totalWeight": null,
+    "dimensions": { "length": 80, "width": 60, "height": 50, "unit": "cm" }
+  },
+  "issues": [
+    { "type": "missing_details", "message": "Total shipment weight with its unit" }
+  ],
+  "handoff": { "recipient": "sender", "email": "customer@example.test" }
+}

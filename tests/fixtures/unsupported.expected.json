@@ -1,0 +1,17 @@
+{
+  "intent": "quote_request",
+  "status": "unsupported",
+  "shipment": {
+    "transportMode": "ocean",
+    "origin": "New York",
+    "destination": "Rotterdam",
+    "totalWeight": null,
+    "dimensions": null
+  },
+  "issues": [
+    { "type": "unsupported", "message": "Requested transport mode: ocean. The demo supports air freight." },
+    { "type": "missing_details", "message": "Total shipment weight with its unit" },
+    { "type": "missing_details", "message": "Package length, width, and height with their unit" }
+  ],
+  "handoff": { "recipient": "coordinator" }
+}

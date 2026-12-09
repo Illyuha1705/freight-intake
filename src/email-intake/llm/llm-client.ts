@@ -1,7 +1,7 @@
 export interface StructuredRequest<T> {
   schemaName: string;
   schema: Record<string, unknown>;
-  instructions: string;
+  promptFile: URL;
   input: string;
   parseOutput: (value: unknown) => T;
 }

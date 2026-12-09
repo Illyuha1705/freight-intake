@@ -39,7 +39,13 @@ export class EmailIntakeWorker implements OnApplicationBootstrap, OnModuleDestro
       try {
         const result = await this.intake.process(email.source);
         await this.emails.complete(email.id, result);
-        this.logger.log({ event: 'mail_intake_result', emailId: email.id, ...result });
+        this.logger.log({
+          event: 'mail_intake_result',
+          emailId: email.id,
+          intent: 'intent' in result ? result.intent : undefined,
+          status: 'status' in result ? result.status : undefined,
+          skipped: 'skipped' in result ? result.skipped : undefined,
+        });
       } catch (error) {
         this.logger.error({ event: 'mail_intake_failed', emailId: email.id, error: this.errorName(error) });
       }

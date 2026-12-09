@@ -1,0 +1,13 @@
+From: customer@example.test
+To: quotes@example.test
+Date: Tue, 08 Dec 2026 10:00:00 +0000
+Subject: Air freight quote without weight
+Message-ID: <missing-details@example.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+
+Please quote air freight.
+
+Origin: JFK
+Destination: FRA
+Package dimensions: 80 x 60 x 50 cm

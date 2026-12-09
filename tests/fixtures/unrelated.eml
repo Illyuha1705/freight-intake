@@ -1,0 +1,9 @@
+From: customer@example.test
+To: quotes@example.test
+Date: Tue, 08 Dec 2026 10:00:00 +0000
+Subject: Tomorrow's meeting
+Message-ID: <unrelated@example.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+
+Can we move tomorrow's meeting to 10?

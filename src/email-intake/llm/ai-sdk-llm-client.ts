@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { createAzure } from '@ai-sdk/azure';
 import { createOpenAI } from '@ai-sdk/openai';
 import { Injectable, Logger } from '@nestjs/common';
@@ -22,13 +23,18 @@ export class AiSdkLlmClient implements LlmClient {
   constructor(private readonly config: LlmConfig) {}
 
   async generate<T>(request: StructuredRequest<T>): Promise<T> {
+    const promptParts = await Promise.all([
+      readFile(new URL('./assistant-instructions.md', import.meta.url), 'utf8'),
+      readFile(request.promptFile, 'utf8'),
+    ]);
+    const instructions = promptParts.map((part) => part.trim()).join('\n\n');
     this.targets ??= this.config.getProviders().map((provider) => ({
       provider: provider.provider,
       model: this.createModel(provider),
     }));
     const [primary, fallback] = this.targets;
     try {
-      return await this.generateWith(primary, request);
+      return await this.generateWith(primary, request, instructions);
     } catch (error) {
       if (
         !fallback || error instanceof LlmRefusalError
@@ -42,7 +48,7 @@ export class AiSdkLlmClient implements LlmClient {
         primary: primary.provider,
         fallback: fallback.provider,
       });
-      return this.generateWith(fallback, request);
+      return this.generateWith(fallback, request, instructions);
     }
   }
 
@@ -55,11 +61,15 @@ export class AiSdkLlmClient implements LlmClient {
       .responses(config.model);
   }
 
-  private async generateWith<T>(target: ModelTarget, request: StructuredRequest<T>): Promise<T> {
+  private async generateWith<T>(
+    target: ModelTarget,
+    request: StructuredRequest<T>,
+    instructions: string,
+  ): Promise<T> {
     this.logger.log({ event: 'llm_attempt', provider: target.provider, schema: request.schemaName });
     const result = await generateText({
       model: target.model,
-      system: request.instructions,
+      system: instructions,
       prompt: request.input,
       maxRetries: 0,
       abortSignal: AbortSignal.timeout(20_000),

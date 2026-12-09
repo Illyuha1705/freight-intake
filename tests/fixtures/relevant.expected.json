@@ -1,0 +1,11 @@
+{
+  "intent": "quote_request",
+  "status": "ready_for_pricing",
+  "shipment": {
+    "transportMode": "air",
+    "origin": "JFK",
+    "destination": "FRA",
+    "totalWeight": { "value": 620, "unit": "kg" },
+    "dimensions": { "length": 80, "width": 60, "height": 50, "unit": "cm" }
+  }
+}

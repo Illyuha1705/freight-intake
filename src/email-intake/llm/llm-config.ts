@@ -33,7 +33,7 @@ export class LlmConfig {
         return {
           provider,
           apiKey: this.require('OPENAI_API_KEY'),
-          model: process.env.OPENAI_MODEL?.trim() || 'gpt-4.1-mini',
+          model: process.env.OPENAI_MODEL?.trim() || 'gpt-6-luna',
         };
       default:
         throw new Error(`${variable} must name an available LLM provider`);

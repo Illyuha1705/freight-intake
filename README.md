@@ -1,6 +1,6 @@
 # Freight Quote Intake
 
-A NestJS backend for turning freight quote emails into actionable shipment requests. In the current demo, the worker reads seeded emails from PostgreSQL and classifies them using OpenAI or Azure OpenAI. See the [business workflow](BUSINESS_WORKFLOW.md) for the full scope and expected outcomes.
+A NestJS backend for turning freight quote emails into actionable shipment requests. In the current demo, the worker reads seeded emails from PostgreSQL and uses OpenAI or Azure OpenAI to classify them, extract shipment details, and draft messages about issues. See the [business workflow](BUSINESS_WORKFLOW.md) for the full scope and expected outcomes.
 
 ## Run the demo
 
@@ -10,12 +10,14 @@ Create an [OpenAI API key](https://platform.openai.com/api-keys) and put it in `
 docker compose up --build
 ```
 
-Compose applies the initial migration. The seed creates `quotes@example.test` and adds two emails to it the first time it runs. The seed stores each complete email as a `Buffer` in `inbound_emails.source` (`bytea`). At startup, Nest parses and classifies the pending emails. Look for `mail_intake_result` with these expected intents.
+Compose applies the initial migration. The seed creates `quotes@example.test` and adds two emails to it the first time it runs. The seed stores each complete email as a `Buffer` in `inbound_emails.source` (`bytea`). At startup, Nest processes the pending emails. Look for `mail_intake_result` with these expected outcomes.
 
-| Subject | Expected intent |
-| --- | --- |
-| Air freight quote | `quote_request` |
-| Tomorrow's meeting | `ignore_unrelated` |
+| Subject | Expected outcome | Model calls |
+| --- | --- | --- |
+| Air freight quote | `quote_request` and `ready_for_pricing` | 2 |
+| Tomorrow's meeting | `ignore_unrelated` | 1 |
+
+A freight request with missing details or an explicitly unsupported mode adds a third call to draft a message. The result stores the shipment, issues, and draft in `inbound_emails.result`. The sender is the recipient for missing details. An unsupported mode takes priority and routes the draft to the coordinator.
 
 To inspect the stored message and result, run this from the repository root.
 
@@ -33,7 +35,7 @@ docker compose exec postgres psql -U freight -d freight_intake \
   -c "UPDATE inbound_emails SET processed_at = NULL, result = NULL WHERE id = 1;"
 ```
 
-The worker waits 30 seconds after each completed cycle before checking PostgreSQL again. A failed model call leaves its row pending for a later cycle. The health endpoint is at `http://localhost:3000/health`. Stop the demo with `docker compose down`.
+The worker waits 30 seconds after each completed cycle before checking PostgreSQL again. If classification or extraction fails, its row stays pending for a later cycle. If the drafting call fails, the backend uses a short message built from the verified issues. The health endpoint is at `http://localhost:3000/health`. Stop the demo with `docker compose down`.
 
 ## Run Nest locally
 
@@ -48,6 +50,18 @@ npm run start:dev
 ```
 
 With an empty `DATABASE_URL`, Nest can serve `GET /health` by itself.
+
+## Online fixture tests
+
+The [online runner](tests/llm-online.mjs) passes raw [EML fixtures](tests/fixtures) to the production intake service. It uses the provider and model configured in `.env`. The runner compares the structured result to the matching `.expected.json` and verifies which model steps completed. It checks that the source evidence and draft contain text, so variations in the wording can pass.
+
+Run the first two examples together with an explicit command.
+
+```sh
+npm run test:llm -- relevant unrelated
+```
+
+This makes three model calls when no fallback is needed. Run all four scenarios with `npm run test:llm`, or select `missing-details` and `unsupported` by name. The runner works with in-memory email fixtures and needs only the configured provider.
 
 ## Database entities, migrations, and seed
 
@@ -75,6 +89,6 @@ OpenAI is the default provider for local runs and Compose. Choose `azure` or `op
 | `azure` | `AZURE_OPENAI_BASE_URL`, `AZURE_OPENAI_DEPLOYMENT`, `AZURE_OPENAI_API_KEY` |
 | `openai` | `OPENAI_API_KEY` |
 
-For Azure, use the resource's OpenAI v1 URL, such as `https://your-resource.openai.azure.com/openai/v1`, and the name of a deployment that supports structured output via the Responses API. For direct OpenAI, `OPENAI_MODEL` defaults to `gpt-4.1-mini`. An override must support structured output via the Responses API.
+For Azure, use the resource's OpenAI v1 URL, such as `https://your-resource.openai.azure.com/openai/v1`, and the name of a deployment that supports structured output via the Responses API. For direct OpenAI, `OPENAI_MODEL` defaults to `gpt-6-luna`. An override must support structured output via the Responses API.
 
 With both providers configured, set `LLM_PROVIDER=azure` and `LLM_FALLBACK_PROVIDER=openai` to try Azure first. The optional fallback gets one attempt after a timeout, a retryable API failure, or an invalid structured result. The logs show `llm_attempt` and `llm_fallback` with provider names and the schema name.
