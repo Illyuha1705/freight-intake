@@ -16,7 +16,8 @@
     "db:migrate": "node --env-file-if-exists=.env node_modules/typeorm/cli.js migration:run -d dist/database/data-source.js",
     "db:generate": "node --env-file-if-exists=.env node_modules/typeorm/cli.js migration:generate -d dist/database/data-source.js",
     "db:seed": "node --env-file-if-exists=.env dist/database/seed.js",
-    "test:llm": "npm run build && node --env-file-if-exists=.env tests/llm-online.mjs"
+    "test:unit": "npm run build && vitest run",
+    "test:llm": "npm run build && node --env-file-if-exists=.env ./node_modules/vitest/vitest.mjs run --config vitest.llm.config.ts"
   },
   "dependencies": {
     "@ai-sdk/azure": "^4.0.140",
@@ -37,6 +38,7 @@
     "@types/mailparser": "^3.9.0",
     "@types/node": "^24.0.0",
     "json-schema-to-ts": "3.1.1",
-    "typescript": "^6.0.2"
+    "typescript": "^6.0.2",
+    "vitest": "5.0.5"
   }
 }

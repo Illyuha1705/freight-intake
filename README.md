@@ -59,9 +59,17 @@ npm run start:dev
 
 With an empty `DATABASE_URL`, Nest can serve `GET /health` by itself.
 
+## Unit tests
+
+```sh
+npm run test:unit
+```
+
+Vitest runs these tests locally. They cover measurement normalization, incomplete shipment details, and routing an unsupported request to the coordinator. The LLM client tests simulate HTTP responses to check model selection, provider fallback, and when calls stop.
+
 ## Online fixture tests
 
-The [online runner](tests/llm-online.mjs) passes raw [EML fixtures](tests/fixtures) to the production intake service. It uses the provider and model configured in `.env`. The runner compares the structured result to the matching `.expected.json` and verifies which model steps completed. It checks that the source evidence and draft contain text, so variations in the wording can pass.
+The [online Vitest cases](tests/llm) passes raw [EML fixtures](tests/fixtures) to the production intake service. It uses the provider and model configured in `.env`. The runner compares the structured result to the matching `.expected.json` and verifies which model steps completed. It checks that the source evidence and draft contain text, so variations in the wording can pass.
 
 Run the first two examples together with an explicit command.
 
