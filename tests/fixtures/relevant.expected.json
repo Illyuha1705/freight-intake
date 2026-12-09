@@ -7,5 +7,12 @@
     "destination": "FRA",
     "totalWeight": { "value": 620, "unit": "kg" },
     "dimensions": { "length": 80, "width": 60, "height": 50, "unit": "cm" }
+  },
+  "pricingRequest": {
+    "transportMode": "air",
+    "origin": "JFK",
+    "destination": "FRA",
+    "totalWeight": { "value": 620, "unit": "kg" },
+    "dimensions": { "length": 80, "width": 60, "height": 50, "unit": "cm" }
   }
 }

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { LlmClient } from '../llm/llm-client.js';
+import { LlmClient } from '../../llm/llm-client.js';
 import { emailIntentSchema, parseEmailIntent, type EmailIntent } from './email-intent.schema.js';
 
 @Injectable()

@@ -3,8 +3,10 @@ import { createAzure } from '@ai-sdk/azure';
 import { createOpenAI } from '@ai-sdk/openai';
 import { Injectable, Logger } from '@nestjs/common';
 import { APICallError, generateText, jsonSchema, NoObjectGeneratedError, Output, type LanguageModel } from 'ai';
-import { LlmClient, type StructuredRequest } from './llm-client.js';
+import { LlmClient, type ParsedStructuredRequest, type StructuredRequest } from './llm-client.js';
 import { LlmConfig, type LlmProviderConfig } from './llm-config.js';
+
+type ModelRequest = StructuredRequest & { parseOutput?: (value: unknown) => unknown };
 
 interface ModelTarget {
   provider: LlmProviderConfig['provider'];
@@ -22,7 +24,9 @@ export class AiSdkLlmClient implements LlmClient {
 
   constructor(private readonly config: LlmConfig) {}
 
-  async generate<T>(request: StructuredRequest<T>): Promise<T> {
+  generate<T>(request: ParsedStructuredRequest<T>): Promise<T>;
+  generate(request: StructuredRequest): Promise<unknown>;
+  async generate(request: ModelRequest): Promise<unknown> {
     const promptParts = await Promise.all([
       readFile(new URL('./assistant-instructions.md', import.meta.url), 'utf8'),
       readFile(request.promptFile, 'utf8'),
@@ -61,11 +65,11 @@ export class AiSdkLlmClient implements LlmClient {
       .responses(config.model);
   }
 
-  private async generateWith<T>(
+  private async generateWith(
     target: ModelTarget,
-    request: StructuredRequest<T>,
+    request: ModelRequest,
     instructions: string,
-  ): Promise<T> {
+  ): Promise<unknown> {
     this.logger.log({ event: 'llm_attempt', provider: target.provider, schema: request.schemaName });
     const result = await generateText({
       model: target.model,
@@ -87,6 +91,7 @@ export class AiSdkLlmClient implements LlmClient {
     if (result.finishReason === 'length') {
       throw new Error('The model returned an incomplete structured response');
     }
-    return request.parseOutput(result.output);
+    const output = result.output;
+    return request.parseOutput ? request.parseOutput(output) : output;
   }
 }

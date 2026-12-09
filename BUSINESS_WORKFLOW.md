@@ -9,8 +9,10 @@ Classification covers any freight mode. The demo prepares air freight requests f
 ## Sequential LLM calls
 
 1. **Classify the email.** Return one value in `intent`. Use `quote_request` for a request to ship freight or get a freight quote, regardless of transport mode or missing details. Use `ignore_unrelated` for other emails and stop processing.
-2. **Extract shipment facts.** For `quote_request`, extract the origin, destination, total weight, and package dimensions. Capture the transport mode if explicitly stated. Keep the original route wording and the source phrases for measurements. Use null for missing facts. The backend checks for a route, positive weight and dimensions, and their units. A complete request within the supported scope returns `ready_for_pricing`.
-3. **Explain the issues.** Give the model the issues collected by the backend. It writes either a short clarification email for the sender or a review summary for the coordinator. The backend selects the recipient before drafting and saves the draft with the outcome.
+2. **Extract shipment facts.** For `quote_request`, extract the origin, destination, total weight, and package dimensions. Capture the transport mode if explicitly stated. Keep the original route wording and the source phrases for measurements. Use null for missing facts. The extraction schema lists weight and dimension units separately. The backend checks for a route, positive measurements, and present units. A complete request within the supported scope returns `ready_for_pricing` with a validated `pricingRequest` for a future rate or route lookup.
+3. **Explain the issues.** Give the model the issues collected by the backend. It writes either a short clarification email for the sender or a review summary for the coordinator. The backend selects the recipient before drafting. It passes the draft and recipient to the mock sender and saves them with the outcome.
+
+`QuoteIntakeService` parses the stored email, classifies it, and logs the model's shipment JSON with the email ID before sending the data to `QuoteProcessingService` in the `shipments` module. The shipment service normalizes and validates the details, collects issues, and selects the recipient before requesting a draft. Intake passes the draft to the mock sender. The worker saves the result on the inbound email record in PostgreSQL.
 
 ## Required shipment details
 
@@ -33,10 +35,11 @@ The backend saves structured JSON with the outcome and any extracted facts, issu
 ## Context for the model
 
 - Each call combines the shared `assistant-instructions.md` with a task-specific Markdown prompt. It passes the current step's data as a separate input.
+- Each response uses a JSON Schema shared with Ajv. TypeScript types come from `json-schema-to-ts`. The shipment validator normalizes numeric strings and unit aliases after intake logs the model output.
 - Use only facts stated for the shipment. Keep total weight distinct from weight per package and preserve the original measurement units.
 - In the third round, use the issue list to explain the result. The backend owns issue types and routing.
 
-Retries and model fallback apply independently to each round. If classification or extraction fails after all attempts, return a processing error. If explanation fails, use a template based on the verified issues.
+Model fallback applies independently to each call. If classification, extraction, or shipment normalization fails, the worker keeps the email pending. If explanation fails, use a template based on the verified issues.
 
 ## Acceptance examples
 

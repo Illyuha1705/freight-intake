@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { LlmClient } from '../llm/llm-client.js';
+import { LlmClient } from '../../llm/llm-client.js';
 import { issueMessageSchema, parseIssueMessage } from './issue-message.schema.js';
-import type { ShipmentIssue } from './shipment-validator.js';
+import type { ShipmentIssue } from '../shipment-validator.js';
 
 type IssueRecipient = 'sender' | 'coordinator';
 

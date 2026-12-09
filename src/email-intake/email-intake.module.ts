@@ -1,21 +1,20 @@
 import { Module } from '@nestjs/common';
+import { LlmModule } from '../llm/llm.module.js';
+import { ShipmentsModule } from '../shipments/shipments.module.js';
 import { EmailClassifier } from './classification/email-classifier.js';
 import { ShipmentExtractor } from './extraction/shipment-extractor.js';
-import { IssueHumanizer } from './issues/issue-humanizer.js';
-import { ShipmentValidator } from './issues/shipment-validator.js';
-import { LlmModule } from './llm/llm.module.js';
-import { InboundEmailRepository } from './storage/inbound-email.repository.js';
+import { MockEmailSender } from './issues/mock-email-sender.js';
 import { QuoteIntakeService } from './quote-intake.service.js';
+import { InboundEmailRepository } from './storage/inbound-email.repository.js';
 import { EmailIntakeWorker } from './worker/email-intake.worker.js';
 
 @Module({
-  imports: [LlmModule],
+  imports: [LlmModule, ShipmentsModule],
   providers: [
     InboundEmailRepository,
     EmailClassifier,
     ShipmentExtractor,
-    ShipmentValidator,
-    IssueHumanizer,
+    MockEmailSender,
     QuoteIntakeService,
     EmailIntakeWorker,
   ],

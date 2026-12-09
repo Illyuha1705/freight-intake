@@ -3,8 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from '../dist/app.module.js';
-import { LlmClient } from '../dist/email-intake/llm/llm-client.js';
-import { LlmConfig } from '../dist/email-intake/llm/llm-config.js';
+import { MockEmailSender } from '../dist/email-intake/issues/mock-email-sender.js';
+import { LlmClient } from '../dist/llm/llm-client.js';
+import { LlmConfig } from '../dist/llm/llm-config.js';
 import { QuoteIntakeService } from '../dist/email-intake/quote-intake.service.js';
 
 const fixtures = ['relevant', 'unrelated', 'missing-details', 'unsupported'];
@@ -45,6 +46,7 @@ try {
   app.get(LlmConfig).getProviders();
   const intake = app.get(QuoteIntakeService);
   const llm = app.get(LlmClient);
+  const emailSender = app.get(MockEmailSender);
 
   for (const name of selected) {
     await test(name, async (t) => {
@@ -61,18 +63,27 @@ try {
         expectedStages.push('issue_message');
       }
 
-      const completedStages = [];
+      const completed = [];
       const generate = llm.generate.bind(llm);
       t.mock.method(llm, 'generate', async (request) => {
         const result = await generate(request);
-        completedStages.push(request.schemaName);
+        completed.push({ stage: request.schemaName, result });
         return result;
       });
 
+      const send = emailSender.sendEmail.bind(emailSender);
+      const sendEmail = t.mock.method(emailSender, 'sendEmail', (message) => {
+        const lastCall = completed.at(-1);
+        assert.equal(lastCall?.stage, 'issue_message');
+        assert.equal(message.draft, lastCall.result);
+        send(message);
+      });
       const actual = await intake.process(email);
 
       assert.deepStrictEqual(comparableResult(actual), expected);
-      assert.deepStrictEqual(completedStages, expectedStages);
+      assert.deepStrictEqual(completed.map(({ stage }) => stage), expectedStages);
+      const sentDrafts = sendEmail.mock.calls.map((call) => call.arguments[0]);
+      assert.deepStrictEqual(sentDrafts, expected.handoff ? [actual.handoff] : []);
     });
   }
 } finally {

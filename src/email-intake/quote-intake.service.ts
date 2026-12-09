@@ -1,37 +1,27 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { simpleParser } from 'mailparser';
+import { QuoteProcessingService, type QuoteProcessingResult } from '../shipments/quote-processing.service.js';
 import { EmailClassifier } from './classification/email-classifier.js';
-import type { ShipmentDetails } from './extraction/shipment-details.schema.js';
 import { ShipmentExtractor } from './extraction/shipment-extractor.js';
-import { IssueHumanizer } from './issues/issue-humanizer.js';
-import { ShipmentValidator, type ShipmentIssue } from './issues/shipment-validator.js';
-
-type Handoff =
-  | { recipient: 'sender'; email: string; draft: string }
-  | { recipient: 'coordinator'; draft: string };
+import { MockEmailSender } from './issues/mock-email-sender.js';
 
 type IntakeResult =
   | { skipped: 'message_too_large' | 'missing_sender_or_content' | 'content_too_long' }
   | { intent: 'ignore_unrelated' }
-  | { intent: 'quote_request'; status: 'ready_for_pricing'; shipment: ShipmentDetails }
-  | {
-    intent: 'quote_request';
-    status: 'missing_details' | 'unsupported';
-    shipment: ShipmentDetails;
-    issues: ShipmentIssue[];
-    handoff: Handoff;
-  };
+  | ({ intent: 'quote_request' } & QuoteProcessingResult);
 
 @Injectable()
 export class QuoteIntakeService {
+  private readonly logger = new Logger(QuoteIntakeService.name);
+
   constructor(
     private readonly classifier: EmailClassifier,
     private readonly extractor: ShipmentExtractor,
-    private readonly validator: ShipmentValidator,
-    private readonly humanizer: IssueHumanizer,
+    private readonly quotes: QuoteProcessingService,
+    private readonly emailSender: MockEmailSender,
   ) {}
 
-  async process(source: Buffer | null): Promise<IntakeResult> {
+  async process(source: Buffer | null, emailId?: string): Promise<IntakeResult> {
     if (!source) {
       return { skipped: 'message_too_large' };
     }
@@ -52,21 +42,13 @@ export class QuoteIntakeService {
       return { intent };
     }
 
-    const shipment = await this.extractor.extract(subject, body);
-    const issues = this.validator.validate(shipment);
-    if (issues.length === 0) {
-      return { intent, status: 'ready_for_pricing', shipment };
-    }
+    const rawExtraction = await this.extractor.extract(subject, body);
+    this.logger.log({ event: 'shipment_extracted', emailId, rawExtraction });
 
-    const unsupported = issues.some(({ type }) => type === 'unsupported');
-    const recipient = unsupported ? 'coordinator' : 'sender';
-    const draft = await this.humanizer.humanize(recipient, issues);
-    return {
-      intent,
-      status: unsupported ? 'unsupported' : 'missing_details',
-      shipment,
-      issues,
-      handoff: recipient === 'sender' ? { recipient, email: sender, draft } : { recipient, draft },
-    };
+    const result = await this.quotes.process(rawExtraction, sender);
+    if ('handoff' in result) {
+      this.emailSender.sendEmail(result.handoff);
+    }
+    return { intent, ...result };
   }
 }
