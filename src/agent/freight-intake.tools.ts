@@ -1,7 +1,7 @@
 import { jsonSchema, tool, type ToolSet } from 'ai';
 import { shipmentDetailsSchema, type ShipmentDetails } from '../llm/schemas/shipment-details.schema.js';
 import type { QuoteProcessingResult, QuoteProcessingService } from '../shipments/quote-processing.service.js';
-import type { ShipmentValidation } from '../shipments/shipment-validator.js';
+import { AgentRunState } from './agent-run-state.js';
 
 interface IntakeContext {
   sender: string;
@@ -23,42 +23,34 @@ const finalAction = {
   }),
 };
 
-export function createFreightIntakeTools(quotes: QuoteProcessingService, { sender, emailId }: IntakeContext) {
-  let lastValidation: ShipmentValidation | undefined;
-
-  function requireValidation(): ShipmentValidation {
-    if (!lastValidation) {
-      throw new Error('Call validate_shipment before choosing a final action');
-    }
-    return lastValidation;
-  }
-
+export function createFreightIntakeTools(
+  quotes: QuoteProcessingService,
+  { sender, emailId }: IntakeContext,
+  state = new AgentRunState(),
+) {
   return {
     validate_shipment: tool({
       description: 'Validate the shipment from the email. Use null for unknown facts. Revalidate after corrections.',
       strict: true,
       inputSchema: jsonSchema<ShipmentDetails>(shipmentDetailsSchema),
-      execute: (shipment) => {
-        // A failed correction must not leave the previous shipment usable.
-        lastValidation = undefined;
-        lastValidation = quotes.validateShipment(shipment, emailId);
-        return { status: lastValidation.status, issues: lastValidation.issues };
-      },
+      execute: (shipment) => state.validate(() => quotes.validateShipment(shipment, emailId)),
     }),
     create_pricing_request: tool({
       ...finalAction,
       description: 'Prepare a pricing request when the latest validation returned ready_for_pricing.',
-      execute: () => quotes.createPricingRequest(requireValidation()),
+      execute: () => state.finalize('create_pricing_request', validation => quotes.createPricingRequest(validation)),
     }),
     draft_customer_reply: tool({
       ...finalAction,
       description: 'Draft a clarification for the sender when validation returned missing_details. Does not send email.',
-      execute: () => quotes.draftCustomerReply(requireValidation(), sender, emailId),
+      execute: () => state.finalize('draft_customer_reply', validation =>
+        quotes.draftCustomerReply(validation, sender, emailId)),
     }),
     escalate_to_coordinator: tool({
       ...finalAction,
       description: 'Draft a coordinator handoff when validation returned unsupported, even if details are missing.',
-      execute: () => quotes.escalateToCoordinator(requireValidation(), emailId),
+      execute: () => state.finalize('escalate_to_coordinator', validation =>
+        quotes.escalateToCoordinator(validation, emailId)),
     }),
   } satisfies ToolSet;
 }

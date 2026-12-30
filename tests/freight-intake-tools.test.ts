@@ -1,5 +1,6 @@
 import { asSchema } from 'ai';
 import { assert, expect, test, vi } from 'vitest';
+import { AgentRunState } from '../dist/agent/agent-run-state.js';
 import { createFreightIntakeTools } from '../dist/agent/freight-intake.tools.js';
 import { shipmentDetailsSchema, type ShipmentDetails } from '../dist/llm/schemas/shipment-details.schema.js';
 import { IssueHumanizer } from '../dist/shipments/issues/issue-humanizer.js';
@@ -19,7 +20,8 @@ const shipment: ShipmentDetails = {
 function setup() {
   const generate = vi.fn().mockResolvedValue({ message: 'Draft for review' });
   const quotes = new QuoteProcessingService(new ShipmentValidator(), new IssueHumanizer({ generate }));
-  return { quotes, generate, tools: createFreightIntakeTools(quotes, email) };
+  const state = new AgentRunState();
+  return { quotes, generate, state, tools: createFreightIntakeTools(quotes, email, state) };
 }
 
 test('only validation accepts shipment data from the model', async () => {
@@ -29,21 +31,26 @@ test('only validation accepts shipment data from the model', async () => {
     expect(await asSchema(action.inputSchema).jsonSchema).toEqual({
       type: 'object', properties: {}, required: [], additionalProperties: false,
     });
-    expect(() => action.execute({}, call)).toThrow('validate_shipment');
+    await expect(action.execute({}, call)).rejects.toThrow('validate_shipment');
   }
 });
 
 test('pricing uses the latest validated details and rejects incomplete shipments', async () => {
-  const { tools, generate } = setup();
+  const { tools, generate, state } = setup();
   const validation = await tools.validate_shipment.execute(shipment, call);
   expect(validation).toMatchObject({ status: 'missing_details', issues: [{ type: 'missing_details' }] });
-  expect(() => tools.create_pricing_request.execute({}, call)).toThrow('Pricing requires');
+  await expect(tools.create_pricing_request.execute({}, call)).rejects.toThrow('Pricing requires');
+  expect(state.finalAction).toBeUndefined();
+  expect(() => state.getResult()).toThrow('exactly one successful final action');
 
   await tools.validate_shipment.execute({
     ...shipment,
     totalWeight: { value: 210, unit: 'kg', source: 'Gross weight 210 kg' },
   }, call);
-  expect(await tools.create_pricing_request.execute({}, call)).toMatchObject({
+  const result = await tools.create_pricing_request.execute({}, call);
+  expect(state.finalAction).toBe('create_pricing_request');
+  expect(state.getResult()).toBe(result);
+  expect(result).toMatchObject({
     status: 'ready_for_pricing',
     pricingRequest: { totalWeight: { value: 210, unit: 'kg' } },
   });
@@ -55,14 +62,14 @@ test('a failed correction clears the previous validation', async () => {
   await tools.validate_shipment.execute(shipment, call);
   vi.spyOn(quotes, 'validateShipment').mockImplementationOnce(() => { throw new Error('Invalid correction'); });
   expect(() => tools.validate_shipment.execute(shipment, call)).toThrow('Invalid correction');
-  expect(() => tools.draft_customer_reply.execute({}, call)).toThrow('validate_shipment');
+  await expect(tools.draft_customer_reply.execute({}, call)).rejects.toThrow('validate_shipment');
 });
 
 test('interleaved runs keep their own validation, sender and email ID', async () => {
   const { quotes, tools, generate } = setup();
   const other = createFreightIntakeTools(quotes, { sender: 'other@example.test', emailId: '43' });
   await tools.validate_shipment.execute(shipment, call);
-  expect(() => other.draft_customer_reply.execute({}, call)).toThrow('validate_shipment');
+  await expect(other.draft_customer_reply.execute({}, call)).rejects.toThrow('validate_shipment');
   await other.validate_shipment.execute({ ...shipment, transportMode: 'rail' }, call);
   await expect(other.draft_customer_reply.execute({}, call)).rejects.toThrow('A customer reply requires');
 

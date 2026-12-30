@@ -1,8 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { Injectable, Logger } from '@nestjs/common';
-import { APICallError, isStepCount, ToolLoopAgent, type StaticToolResult } from 'ai';
+import { APICallError, isStepCount, ToolLoopAgent } from 'ai';
 import { LanguageModelProvider, type ModelTarget } from '../llm/language-model.provider.js';
 import { QuoteProcessingService, type QuoteProcessingResult } from '../shipments/quote-processing.service.js';
+import { AgentRunState } from './agent-run-state.js';
 import { createFreightIntakeTools } from './freight-intake.tools.js';
 
 const promptFile = new URL('../llm/templates/freight-intake-agent.md', import.meta.url);
@@ -13,12 +14,6 @@ interface QuoteEmail {
   body: string;
   sender: string;
   emailId?: string;
-}
-
-type IntakeToolResult = StaticToolResult<ReturnType<typeof createFreightIntakeTools>>;
-
-function isFinalAction(result: IntakeToolResult) {
-  return result.toolName !== 'validate_shipment';
 }
 
 @Injectable()
@@ -45,19 +40,17 @@ export class FreightIntakeAgent {
 
   private async runWith(target: ModelTarget, email: QuoteEmail): Promise<QuoteProcessingResult> {
     const { subject, body, sender, emailId } = email;
+    const state = new AgentRunState();
     const agent = new ToolLoopAgent({
       model: target.model,
       instructions,
-      tools: createFreightIntakeTools(this.quotes, { sender, emailId }),
+      tools: createFreightIntakeTools(this.quotes, { sender, emailId }, state),
       toolChoice: 'required',
       toolCallConcurrency: 1,
       providerOptions: { openai: { store: false, parallelToolCalls: false } },
       maxRetries: 0,
       timeout: 60_000,
-      stopWhen: [
-        isStepCount(5),
-        ({ steps }) => steps.at(-1)?.staticToolResults.some(isFinalAction) ?? false,
-      ],
+      stopWhen: [isStepCount(5), () => state.finalAction !== undefined],
       onToolExecutionStart: ({ toolCall }) => {
         this.logger.log({
           event: 'agent_tool_call',
@@ -69,11 +62,7 @@ export class FreightIntakeAgent {
       },
     });
 
-    const result = await agent.generate({ prompt: JSON.stringify({ subject, body }) });
-    const actions = result.staticToolResults.filter(isFinalAction);
-    if (actions.length !== 1) {
-      throw new Error('Freight intake requires exactly one successful final action');
-    }
-    return actions[0].output;
+    await agent.generate({ prompt: JSON.stringify({ subject, body }) });
+    return state.getResult();
   }
 }
