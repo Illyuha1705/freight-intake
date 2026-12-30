@@ -3,7 +3,14 @@ import type { ShipmentValidation } from '../shipments/shipment-validator.js';
 
 type FinalAction = 'create_pricing_request' | 'draft_customer_reply' | 'escalate_to_coordinator';
 
+interface AgentStep {
+  step: number;
+  tool: string;
+  outcome: ShipmentValidation['status'] | 'success' | 'rejected';
+}
+
 export class AgentRunState {
+  readonly history: AgentStep[] = [];
   private validation?: ShipmentValidation;
   private completed?: { action: FinalAction; result: QuoteProcessingResult };
   private finalizing = false;

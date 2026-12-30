@@ -10,7 +10,10 @@ import { QuoteProcessingService } from '../dist/shipments/quote-processing.servi
 import { ShipmentValidator } from '../dist/shipments/shipment-validator.js';
 
 Logger.overrideLogger(false);
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const email = {
   subject: 'Air quote HEL to VIE',
@@ -98,6 +101,7 @@ test('uses corrected facts and stops at the pricing tool without a final text ge
 });
 
 test('lets the model recover from a rejected action and returns the actual draft', async () => {
+  const log = vi.spyOn(Logger.prototype, 'log');
   const { agent, requests } = setup(
     ['validate_shipment', shipment],
     ['create_pricing_request'],
@@ -108,6 +112,19 @@ test('lets the model recover from a rejected action and returns the actual draft
     handoff: { recipient: 'sender', email: email.sender, draft: 'Please confirm the weight.' },
   });
   expect(requests[2].body).toContain('Pricing requires');
+  expect(log).toHaveBeenCalledWith({
+    event: 'agent_run_trace',
+    emailId: email.emailId,
+    provider: 'openai',
+    outcome: 'completed',
+    status: 'missing_details',
+    finalAction: 'draft_customer_reply',
+    steps: [
+      { step: 1, tool: 'validate_shipment', outcome: 'missing_details' },
+      { step: 2, tool: 'create_pricing_request', outcome: 'rejected' },
+      { step: 3, tool: 'draft_customer_reply', outcome: 'success' },
+    ],
+  });
 });
 
 test('a malformed correction invalidates the previous shipment before the next action', async () => {
@@ -148,10 +165,15 @@ test('a model response with duplicate final calls can only create one draft', as
 });
 
 test('stops repeated validation after five steps without treating it as a final action', async () => {
+  const warn = vi.spyOn(Logger.prototype, 'warn');
   const steps = Array.from({ length: 5 }, (): [string, object] => ['validate_shipment', shipment]);
   const { agent, requests } = setup(...steps);
   await expect(agent.run(email)).rejects.toThrow('exactly one successful final action');
   expect(requests).toHaveLength(5);
+  expect(warn).toHaveBeenCalledWith(expect.objectContaining({
+    event: 'agent_run_trace', outcome: 'failed', reason: 'step_limit',
+    steps: steps.map((_, index) => ({ step: index + 1, tool: 'validate_shipment', outcome: 'missing_details' })),
+  }));
 });
 
 test('rejects a text-only claim of success without retrying on the fallback model', async () => {
@@ -168,6 +190,8 @@ test('rejects a text-only claim of success without retrying on the fallback mode
 });
 
 test('a retryable provider failure starts a fresh run with independent validation', async () => {
+  const warn = vi.spyOn(Logger.prototype, 'warn');
+  const log = vi.spyOn(Logger.prototype, 'log');
   const { agent, requests } = setup(
     ['validate_shipment', { ...shipment, transportMode: 'rail' }],
     Response.json({ error: { message: 'Rate limit', type: 'rate_limit_error' } }, { status: 429 }),
@@ -180,4 +204,16 @@ test('a retryable provider failure starts a fresh run with independent validatio
   expect(requests[2].url).toContain('azure.example.test');
   expect(requests[3].body).toContain('Call validate_shipment');
   expect(requests).toHaveLength(5);
+  expect(warn).toHaveBeenCalledWith(expect.objectContaining({
+    event: 'agent_run_trace', provider: 'openai', outcome: 'failed',
+    steps: [{ step: 1, tool: 'validate_shipment', outcome: 'unsupported' }],
+  }));
+  expect(log).toHaveBeenCalledWith(expect.objectContaining({
+    event: 'agent_run_trace', provider: 'azure', outcome: 'completed',
+    steps: [
+      { step: 1, tool: 'escalate_to_coordinator', outcome: 'rejected' },
+      { step: 2, tool: 'validate_shipment', outcome: 'unsupported' },
+      { step: 3, tool: 'escalate_to_coordinator', outcome: 'success' },
+    ],
+  }));
 });

@@ -8,6 +8,7 @@ import { createFreightIntakeTools } from './freight-intake.tools.js';
 
 const promptFile = new URL('../llm/templates/freight-intake-agent.md', import.meta.url);
 const instructions = (await readFile(promptFile, 'utf8')).trim();
+const maxSteps = 5;
 
 interface QuoteEmail {
   subject: string;
@@ -50,7 +51,7 @@ export class FreightIntakeAgent {
       providerOptions: { openai: { store: false, parallelToolCalls: false } },
       maxRetries: 0,
       timeout: 60_000,
-      stopWhen: [isStepCount(5), () => state.finalAction !== undefined],
+      stopWhen: [isStepCount(maxSteps), () => state.finalAction !== undefined],
       repairToolCall: async ({ toolCall }) => {
         // Malformed corrections never reach the validator. Let the model retry with fresh data.
         if (toolCall.toolName === 'validate_shipment') {
@@ -67,9 +68,30 @@ export class FreightIntakeAgent {
           rawOutput: toolCall.input,
         });
       },
+      onStepEnd: ({ stepNumber, content }) => {
+        const step = stepNumber + 1;
+        for (const part of content) {
+          if (part.type === 'tool-error') {
+            state.history.push({ step, tool: part.toolName, outcome: 'rejected' });
+          } else if (part.type === 'tool-result' && !part.dynamic) {
+            const outcome = part.toolName === 'validate_shipment' ? part.output.status : 'success';
+            state.history.push({ step, tool: part.toolName, outcome });
+          }
+        }
+      },
     });
 
-    await agent.generate({ prompt: JSON.stringify({ subject, body }) });
-    return state.getResult();
+    const trace = { event: 'agent_run_trace', emailId, provider: target.provider, steps: state.history };
+    try {
+      await agent.generate({ prompt: JSON.stringify({ subject, body }) });
+      const result = state.getResult();
+      this.logger.log({ ...trace, outcome: 'completed', finalAction: state.finalAction, status: result.status });
+      return result;
+    } catch (error) {
+      const reachedLimit = !state.finalAction && state.history.at(-1)?.step === maxSteps;
+      const reason = error instanceof Error ? error.name : 'UnknownError';
+      this.logger.warn({ ...trace, outcome: 'failed', reason: reachedLimit ? 'step_limit' : reason });
+      throw error;
+    }
   }
 }
