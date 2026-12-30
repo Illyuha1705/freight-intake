@@ -1,55 +1,115 @@
-# Freight Quote Intake
+# How one freight email becomes a decision
 
-## Business case
+A quote desk needs a complete shipment before it can request a rate. A missing weight can mean two different things. The model may have overlooked a number in the email, or the sender may have left it out. The validator reports the same issue in both cases. The agent can check the original email before choosing what to do.
 
-A freight desk receives customer emails asking to ship cargo or get a quote. The demo starts with two plain-text emails seeded in PostgreSQL. One asks for an air freight quote and the other asks to reschedule a meeting. The agent reads each stored message and its sender address. It prepares a complete air freight request for pricing or saves a draft for the sender or coordinator.
+## What reaches the agent
 
-Classification covers any freight mode. The demo prepares air freight requests for the pricing step and stores the route as stated in the email. An explicitly different transport mode goes to the coordinator.
+The [worker](src/email-intake/worker/email-intake.worker.ts) reads up to 20 pending rows in ID order, processes them one at a time and waits 30 seconds after each poll. Intake treats a null email source as an oversized message and skips it. It also skips messages with no sender, no usable subject or body, or more than 32,000 characters of trimmed subject and body combined.
 
-## Sequential LLM calls
+The [classifier](src/email-intake/classification/email-classifier.ts) returns `ignore_unrelated` or `quote_request`. A meeting request stops here. A freight request enters the agent even when its transport mode is unsupported or the details are incomplete.
 
-1. **Classify the email.** Return one value in `intent`. Use `quote_request` for a request to ship freight or get a freight quote, regardless of transport mode or missing details. Use `ignore_unrelated` for other emails and stop processing.
-2. **Extract shipment facts.** For `quote_request`, extract the origin, destination, total weight, and package dimensions. Capture the transport mode if explicitly stated. Keep the original route wording and the source phrases for measurements. Use null for missing facts. The extraction schema lists weight and dimension units separately. The backend checks for a route, positive measurements, and present units. A complete request within the supported scope returns `ready_for_pricing` with a validated `pricingRequest` for a future rate or route lookup.
-3. **Explain the issues.** Log the full issue list from the backend and give it to the model. The model writes a short clarification draft for the sender or a review draft for the coordinator, covering each issue. The backend selects the recipient before drafting. The mock sender logs the finished draft and recipient role, and the worker saves them with the outcome.
+The agent receives the [instructions](src/llm/templates/freight-intake-agent.md), tool definitions and a separate user message containing just the subject and body. The backend keeps the sender address and email ID for routing and logs.
 
-`QuoteIntakeService` uses `EmailParser` to read the stored EML, classifies the email, and passes the original shipment extraction to `QuoteProcessingService` in the `shipments` module. The shipment service normalizes and validates the details, collects issues, and selects the recipient before requesting a draft. Intake passes the draft to `EmailService` in the `emails` module, where the demo simulates delivery. The worker saves the result on the inbound email record in PostgreSQL.
+## Example 1 — the model missed a stated weight
 
-## Required shipment details
+The [offline replay](README.md#watch-the-agent-work-offline) starts with this user message.
 
-| Field | What we need |
-| --- | --- |
-| Origin | Where the shipment starts. |
-| Destination | Where the shipment goes. |
-| Total weight | The total weight with its unit. |
-| Package dimensions | Length, width, and height with a unit. |
+```json
+{
+  "subject": "Air quote HEL to VIE",
+  "body": "One crate, 73 x 58 x 40 cm. Gross weight 134 kg."
+}
+```
 
-## Issue types and routing
+**Step 1.** The model calls `validate_shipment`. These are its decoded arguments, visible in `agent_tool_call.rawOutput`. The [input schema](src/llm/schemas/shipment-details.schema.ts) requires all five fields and allows unknown values to be `null`.
 
-| Issue type | What triggers it | What the backend does |
+```json
+{
+  "transportMode": "air",
+  "origin": "HEL",
+  "destination": "VIE",
+  "totalWeight": null,
+  "dimensions": { "length": 73, "width": 58, "height": 40, "unit": "cm", "source": "73 x 58 x 40 cm" }
+}
+```
+
+The [validator](src/shipments/shipment-validator.ts) checks those arguments. It cannot tell whether the weight appears in the original text. The SDK includes this tool result in the next model request.
+
+```json
+{
+  "status": "missing_details",
+  "issues": [{ "type": "missing_details", "message": "Total shipment weight with its unit" }]
+}
+```
+
+**Step 2.** The model sees the original email and the issue together. In this example it finds “134 kg” and calls `validate_shipment` again with the entire shipment. Only this field changes.
+
+```json
+{ "totalWeight": { "value": 134, "unit": "kg", "source": "134 kg" } }
+```
+
+Validation now returns `{"status":"ready_for_pricing","issues":[]}`. The [run state](src/agent/agent-run-state.ts) holds the latest normalized shipment. Both validations used the same email.
+
+**Step 3.** The model calls `create_pricing_request` with `{}`. The backend uses the validated facts to build the following `pricingRequest`. The loop stops as soon as this action succeeds.
+
+```json
+{
+  "transportMode": "air",
+  "origin": "HEL",
+  "destination": "VIE",
+  "totalWeight": { "value": 134, "unit": "kg" },
+  "dimensions": { "length": 73, "width": 58, "height": 40, "unit": "cm" }
+}
+```
+
+## Example 2 — the sender omitted the weight
+
+Keep the subject and shorten the body to “One crate, 73 x 58 x 40 cm.” Validation returns the same missing-weight issue. This time the model tries to create a pricing request anyway.
+
+```sh
+SHOW_AGENT_TRACE=1 npm run test:unit -- tests/freight-intake-agent.test.ts -t "recover from a rejected action"
+```
+
+The pricing tool rejects the attempt with “Pricing requires a complete, supported shipment”. The SDK passes that error back to the model. The next call requests a clarification draft. The `steps` in `agent_run_trace` show both attempts.
+
+```json
+[
+  { "step": 1, "tool": "validate_shipment", "outcome": "missing_details" },
+  { "step": 2, "tool": "create_pricing_request", "outcome": "rejected" },
+  { "step": 3, "tool": "draft_customer_reply", "outcome": "success" }
+]
+```
+
+The final tool uses the sender address from the parsed email. In the app, a separate structured call gets only the recipient role and the verified issues to write the draft. If that call fails, a template lists the same issues. The replay supplies a fixed draft and returns this `handoff`.
+
+```json
+{
+  "recipient": "sender",
+  "email": "shipper@example.test",
+  "draft": "Please confirm the weight."
+}
+```
+
+Both [replays](tests/freight-intake-agent.test.ts) script the model responses to demonstrate backend behavior. A live model can still overlook or misread a fact. Validation checks the supplied values and units, and cannot prove that every field matches the source text.
+
+## Which actions can succeed
+
+The [tools](src/agent/freight-intake.tools.ts) take a complete shipment for validation and `{}` for each final action. [QuoteProcessingService](src/shipments/quote-processing.service.ts) checks the action against the latest validation.
+
+| Latest status | Allowed final tool | Result |
 | --- | --- | --- |
-| `missing_details` | A required field or measurement unit is missing or unusable. | Save a clarification draft addressed to the original sender. |
-| `unsupported` | The request asks for a service the system cannot handle, such as ocean freight in the air freight MVP. | Save the unsupported issue and a draft for the coordinator to review. This takes priority when the same request also has missing details. |
+| `ready_for_pricing` | `create_pricing_request` | Build pricing JSON for an external system. |
+| `missing_details` | `draft_customer_reply` | Prepare a draft asking the sender for the missing facts. |
+| `unsupported` | `escalate_to_coordinator` | Prepare a coordinator draft covering the mode and any other issues. |
 
-The backend saves structured JSON with the outcome, a human-readable `summary`, and any extracted facts, issues, and draft. The summary explains the result for the reviewer and also appears in the final log entry. Sender drafts include the original sender address. Coordinator drafts identify the coordinator role.
+- Pricing requires an origin, a destination, a positive total weight with a unit, and one set of positive package dimensions with a unit. The validator normalizes numeric strings and unit aliases. The model should preserve source phrases and avoid treating per-package weight as the shipment total.
+- An unstated mode stays `null` and is eligible for pricing. An explicit mode other than air takes priority over missing details. For example, [this ocean request](tests/fixtures/unsupported.eml) lacks weight and dimensions. Its [saved result](tests/fixtures/unsupported.expected.json) lists all three issues and routes the draft to the coordinator.
+- A final action requires successful validation. A malformed correction clears the previous validation. The backend blocks duplicate final actions during the same run.
 
-## Context for the model
+## Where a run ends
 
-Prompt templates live in [src/llm/templates](src/llm/templates). JSON response schemas live in [src/llm/schemas](src/llm/schemas).
+One agent step is one model response, including the tool calls it requests. Revalidating or recovering from a rejected action consumes another step. The classifier and the draft writer run outside this count. The SDK has automatic retries disabled. Each provider attempt has a five-step limit and a 60-second timeout.
 
-- Each call combines the shared `assistant-instructions.md` with a task-specific Markdown prompt. It passes the current step's data as a separate input.
-- Each call sends a JSON Schema to the provider to describe the expected response. TypeScript types come from `json-schema-to-ts`.
-- The LLM client logs the decoded JSON for each completed call as `rawOutput`, with the `emailId` and response schema. It returns the same values for the backend services to process.
-- Backend services read the fields they need when processing the result. The shipment service normalizes numeric strings and unit aliases, validates shipment details, and builds the pricing request. The repository saves the processed outcome as JSON in PostgreSQL.
-- Use only facts stated for the shipment. Keep total weight distinct from weight per package and preserve the original measurement units.
-- In the third round, use the issue list to explain the result. The backend owns issue types and routing.
+If no action succeeds, the agent fails. A retryable API error can start a fresh attempt on a configured fallback provider with independent validation and step history. Hitting the step limit alone does not trigger fallback.
 
-Model fallback applies independently to provider calls. Backend processing happens after that fallback. If classification, extraction, or shipment normalization fails, the worker keeps the email pending. If explanation fails, use a template based on the verified issues.
-
-## Acceptance examples
-
-| Synthetic email | Expected result | LLM rounds without retries |
-| --- | --- | --- |
-| “Can we move tomorrow’s meeting to 10?” | `ignore_unrelated`. | 1 |
-| “Please quote air freight from JFK to FRA. Shipment weight is 120 kg, dimensions are 80 × 60 × 50 cm.” | `quote_request` followed by `ready_for_pricing`. | 2 |
-| “Please quote air freight from JFK to FRA. The package is 80 × 60 × 50 cm.” | `missing_details`. Draft a message to the sender asking for the total weight and its unit. | 3 |
-| “Please quote ocean freight from New York to Rotterdam.” | `quote_request`, then `unsupported`. Save a draft for the coordinator that includes the unsupported mode and missing cargo details. | 3 |
+On success, intake simulates delivery for drafts and the worker saves the result and processing time. An unhandled failure leaves the row pending for a later poll. The database keeps the final result. Tool history appears in logs. A later email starts a new run without loading earlier shipment details.

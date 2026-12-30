@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { Logger } from '@nestjs/common';
+import { ConsoleLogger, Logger } from '@nestjs/common';
 import { ToolChoiceViolationError } from 'ai';
 import { afterEach, expect, test, vi } from 'vitest';
 import { FreightIntakeAgent } from '../dist/agent/freight-intake.agent.js';
@@ -9,7 +9,7 @@ import { IssueHumanizer } from '../dist/shipments/issues/issue-humanizer.js';
 import { QuoteProcessingService } from '../dist/shipments/quote-processing.service.js';
 import { ShipmentValidator } from '../dist/shipments/shipment-validator.js';
 
-Logger.overrideLogger(false);
+Logger.overrideLogger(process.env.SHOW_AGENT_TRACE === '1' ? new ConsoleLogger({ json: true }) : false);
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -81,6 +81,7 @@ test('keeps the agent instructions separate from the email across steps and prov
 });
 
 test('uses corrected facts and stops at the pricing tool without a final text generation', async () => {
+  const log = vi.spyOn(Logger.prototype, 'log');
   const { agent, requests } = setup(
     ['validate_shipment', shipment],
     ['validate_shipment', { ...shipment, totalWeight }],
@@ -96,8 +97,24 @@ test('uses corrected facts and stops at the pricing tool without a final text ge
   const [initial, correction, pricing] = requests.map(request => JSON.parse(request.body));
   expect(initial).toMatchObject({ store: false, parallel_tool_calls: false, tool_choice: 'required' });
   expect(JSON.parse(initial.input.at(-1).content[0].text)).toEqual({ subject: email.subject, body });
-  expect(JSON.parse(correction.input.at(-1).output).status).toBe('missing_details');
-  expect(JSON.parse(pricing.input.at(-1).output).status).toBe('ready_for_pricing');
+  expect(JSON.parse(correction.input.at(-1).output)).toEqual({
+    status: 'missing_details',
+    issues: [{ type: 'missing_details', message: 'Total shipment weight with its unit' }],
+  });
+  expect(JSON.parse(pricing.input.at(-1).output)).toEqual({ status: 'ready_for_pricing', issues: [] });
+  expect(log).toHaveBeenCalledWith({
+    event: 'agent_run_trace',
+    emailId: email.emailId,
+    provider: 'openai',
+    outcome: 'completed',
+    status: result.status,
+    finalAction: 'create_pricing_request',
+    steps: [
+      { step: 1, tool: 'validate_shipment', outcome: 'missing_details' },
+      { step: 2, tool: 'validate_shipment', outcome: 'ready_for_pricing' },
+      { step: 3, tool: 'create_pricing_request', outcome: 'success' },
+    ],
+  });
 });
 
 test('lets the model recover from a rejected action and returns the actual draft', async () => {

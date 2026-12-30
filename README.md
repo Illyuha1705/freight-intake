@@ -2,43 +2,76 @@
 
 Freight desks receive quote requests by email. A coordinator has to identify new requests, copy shipment details into a quoting system, and ask for missing information. Freight Quote Intake automates that first pass and leaves a record of the decision.
 
-The demo reads seeded emails from PostgreSQL. It classifies each message, extracts shipment facts when relevant, and prepares either an air-freight pricing request or a draft for the sender or coordinator. The workflow ends at that handoff. The demo uses a seeded inbox, a pricing-request JSON payload, and simulated email delivery.
+The NestJS worker reads a seeded PostgreSQL inbox. A classifier filters out unrelated messages. For each freight request, a Vercel AI SDK agent calls backend tools to validate the shipment and prepare a pricing request or a draft. The demo simulates email delivery. It never fetches rates or books cargo.
+
+## Watch the agent work offline
+
+Use Node.js 24 and npm. This replay uses scripted model responses and runs the actual agent and shipment tools. It requires no API key, database, or Docker.
+
+```sh
+npm ci
+SHOW_AGENT_TRACE=1 npm run test:unit -- tests/freight-intake-agent.test.ts -t "uses corrected facts"
+```
+
+The email says “Gross weight 134 kg.” The first tool call misses that detail. Look for `agent_run_trace` in the JSON logs. Its `message` shows how the agent corrects the omission using the same email.
+
+```json
+{
+  "event": "agent_run_trace",
+  "emailId": "42",
+  "provider": "openai",
+  "steps": [
+    { "step": 1, "tool": "validate_shipment", "outcome": "missing_details" },
+    { "step": 2, "tool": "validate_shipment", "outcome": "ready_for_pricing" },
+    { "step": 3, "tool": "create_pricing_request", "outcome": "success" }
+  ],
+  "outcome": "completed",
+  "finalAction": "create_pricing_request",
+  "status": "ready_for_pricing"
+}
+```
+
+See [the tool inputs and a rejected pricing attempt](BUSINESS_WORKFLOW.md) for the difference between a missed fact and a fact the sender never supplied.
 
 ## Business cases
 
-| Case | Outcome | LLM calls without fallback |
+| Email | Result | Model calls on the direct path |
 | --- | --- | --- |
-| Complete air shipment | `ready_for_pricing` with a validated `pricingRequest` | 2 |
-| Unrelated email | `ignore_unrelated` | 1 |
-| Shipment with missing information | `missing_details` with a clarification draft for the sender | 3 |
-| Explicitly unsupported transport | `unsupported` with a review draft for the coordinator | 3 |
+| [Complete air shipment](tests/fixtures/relevant.eml) | `ready_for_pricing` with a validated `pricingRequest` | 3 |
+| [Meeting request](tests/fixtures/unrelated.eml) | `ignore_unrelated` | 1 |
+| [Missing weight](tests/fixtures/missing-details.eml) | `missing_details` with a clarification draft for the sender | 4 |
+| [Ocean shipment](tests/fixtures/unsupported.eml) | `unsupported` with a review draft for the coordinator | 4 |
 
-Classification accepts quote requests across transport modes. The backend handles the supported scope during validation. An unsupported request takes priority when the same email also lacks details. See [the business workflow](BUSINESS_WORKFLOW.md) for the field requirements and routing rules.
+These counts assume one classification, one validation and one final action for quotes, plus one separate drafting call when needed. Unrelated email stops after classification. Corrections, rejected actions and provider fallback can add calls. The offline replay above starts after classification.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-    DB[(PostgreSQL inbox)] --> Worker[EmailIntakeWorker]
-    Worker --> Parser[Parse the raw email]
-    Parser --> Classifier[Classify the email]
-    Classifier -->|Unrelated| Result[Build result and summary]
-    Classifier -->|Quote request| Extractor[Extract shipment details]
-    Extractor --> Validator[Normalize and validate shipment]
-    Validator -->|Complete| Result
-    Validator -->|Issues| Humanizer[Draft a response from the issue list]
-    Humanizer --> Email[EmailService simulates delivery]
-    Email --> Result
-    Result --> DB
+    Inbox[(PostgreSQL inbox)] --> Intake[Parse and check email]
+    Intake -->|Skipped| Save[(Save result and processed_at)]
+    Intake -->|Usable| Classifier[Classify email]
+    Classifier -->|Unrelated| Save
+    Classifier -->|Freight request| Agent[Agent chooses a tool]
+    Agent -->|validate_shipment| Validate[Normalize and validate facts]
+    Validate -->|Status and issues| Agent
+    Agent -->|Final tool| Guard{Matches latest validation?}
+    Guard -->|Rejected| Agent
+    Guard -->|Ready| Pricing[Build pricing request]
+    Guard -->|Missing or unsupported| Draft[Draft from verified issues]
+    Draft --> Email[Simulate email delivery]
+    Pricing --> Save
+    Email --> Save
 ```
 
-`QuoteIntakeService` and `QuoteProcessingService` form a custom NestJS orchestrator. The workflow has a small, fixed set of decisions, so explicit service calls make the sequence and routing easy to review and test. Its functions include the email classifier, shipment extractor, deterministic shipment validator, issue humanizer, and PostgreSQL repository. Nest dependency injection connects those services.
+1. [QuoteIntakeService](src/email-intake/quote-intake.service.ts) parses the EML, checks the sender and content, and classifies the subject and body. A freight request can use any transport mode.
+2. [FreightIntakeAgent](src/agent/freight-intake.agent.ts) creates a `ToolLoopAgent` and [tools](src/agent/freight-intake.tools.ts) for each provider attempt. The model supplies shipment facts as arguments to `validate_shipment`. It can correct an extraction after reading the validator's findings. See the [prompts](src/llm/templates) and [JSON schemas](src/llm/schemas).
+3. [QuoteProcessingService](src/shipments/quote-processing.service.ts) enforces which action the latest validation allows. It builds the pricing JSON or asks [IssueHumanizer](src/shipments/issues/issue-humanizer.ts) to draft from the recipient role and verified issues. A successful final tool ends the loop without another model call to summarize it.
+4. [EmailIntakeWorker](src/email-intake/worker/email-intake.worker.ts) saves the result in `inbound_emails.result` and sets `processed_at`. Each email starts fresh, including replies in the same thread.
 
-The Vercel AI SDK client sends Markdown instructions, step input, and a JSON Schema to OpenAI or Azure OpenAI. The backend reads the decoded response, normalizes measurements, checks required fields, selects the recipient, and builds the final summary. The worker saves the result in `inbound_emails.result` and sets `processed_at`. Prompts and schemas are in [templates](src/llm/templates) and [schemas](src/llm/schemas).
+## Run the demo with a live provider
 
-## Run the demo
-
-With Docker Compose installed, copy the example configuration.
+The worker makes billable model calls as soon as it finds pending emails. With Docker Compose installed, copy the example configuration.
 
 ```sh
 cp .env.example .env
@@ -71,7 +104,7 @@ npm run start:dev
 | `openai` (default) | `OPENAI_API_KEY` | `OPENAI_MODEL` defaults to `gpt-6-luna` |
 | `azure` | `AZURE_OPENAI_BASE_URL`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_DEPLOYMENT` | Set the Azure deployment name |
 
-For Azure, use the resource's OpenAI v1 base URL, such as `https://your-resource.openai.azure.com/openai/v1`. Use a model or deployment with Structured Outputs support on the Responses API. When both providers are configured, `LLM_FALLBACK_PROVIDER` selects the second provider.
+For Azure, use the resource's OpenAI v1 base URL, such as `https://your-resource.openai.azure.com/openai/v1`. Choose a model or deployment that supports structured outputs and tool calling on the Responses API. To enable fallback, configure both providers and set `LLM_FALLBACK_PROVIDER` to the other provider.
 
 ## Verify the workflow
 
@@ -89,9 +122,9 @@ These Vitest tests run with local fixtures and mocked HTTP responses. They verif
 npm run test:llm -- relevant unrelated
 ```
 
-The [online Vitest cases](tests/llm) pass raw [EML fixtures](tests/fixtures) to the production intake service and make live LLM calls with the provider configured in `.env`. They check each decoded model response against its JSON Schema and compare the final result with the corresponding `.expected.json` file. They also check step order and draft handoff. Source phrases and drafts must contain text and may vary in wording. The tests use in-memory emails and simulated delivery.
+The [online Vitest cases](tests/llm) pass raw [EML fixtures](tests/fixtures) to the intake service and make billable calls with the provider configured in `.env`. They check the structured classification and draft responses, shipment tool arguments, final result and simulated delivery. Source phrases and drafts must contain text and may vary in wording.
 
-Run all four scenarios with `npm run test:llm`, or select one by name such as `missing-details` or `unsupported`. The two-scenario command makes three LLM calls without fallback.
+Run all four scenarios with `npm run test:llm`, or select one by name such as `missing-details` or `unsupported`.
 
 ### Manual check with Docker Compose
 
@@ -109,9 +142,19 @@ Run all four scenarios with `npm run test:llm`, or select one by name such as `m
    docker compose logs app 2>&1 | grep -F '"emailId":"1"'
    ```
 
-The logs show the provider and schema for each LLM attempt. `llm_completed.rawOutput` holds the response before normalization. `shipment_validated` shows the issue list, `mock_email_send` shows the prepared draft, and `mail_intake_result` shows the final decision and human-readable summary. Failed attempts appear as `llm_failed` or `mail_intake_failed`.
+Read the JSON `message` field for the selected `emailId`. Use synthetic emails because the logs include shipment details and draft text.
 
-To replay one email, reset its processing fields and wait for the next poll.
+| Event | What to check |
+| --- | --- |
+| `llm_attempt`, `llm_completed`, `llm_failed` | Provider, schema and decoded `rawOutput` or error for classification and drafting. |
+| `email_classified` | The intent that determines whether the agent runs. |
+| `agent_tool_call`, `shipment_validated` | Tool arguments before normalization, then the backend status and issues for each validation. |
+| `agent_run_trace` | Tool outcomes for one provider attempt, with a final action and status or a failure reason. |
+| `agent_fallback`, `llm_fallback` | Provider switch for the agent or a separate structured call. |
+| `issue_message_template_used`, `mock_email_send` | Template fallback if drafting failed, then the simulated handoff. |
+| `mail_intake_result`, `mail_intake_failed` | Final summary after persistence or an error that leaves the email pending. |
+
+To replay a demo email, clear its saved result and wait for the next poll. This triggers new provider calls.
 
 ```sh
 docker compose exec postgres psql -U freight -d freight_intake \
@@ -122,7 +165,7 @@ Stop the demo with `docker compose down`.
 
 ## Example input and output
 
-The [relevant email fixture](tests/fixtures/relevant.eml) asks for an air freight quote from JFK to FRA, with a total weight of 620 kg and package dimensions of 80 × 60 × 50 cm. The [expected output](tests/fixtures/relevant.expected.json) includes:
+The [relevant email fixture](tests/fixtures/relevant.eml) asks for an air freight quote from JFK to FRA, with a total weight of 620 kg and package dimensions of 80 × 60 × 50 cm. The excerpt below shows the pricing request from the [expected output](tests/fixtures/relevant.expected.json).
 
 ```json
 {
@@ -143,8 +186,8 @@ The [missing-details fixture](tests/fixtures/missing-details.eml) covers the cla
 
 ## Guardrails, trade-offs, and next steps
 
-- The worker checks email size, sender and content before calling the model. System instructions treat email text as data. Schema-guided generation and backend validation keep routing and shipment rules explicit.
-- Each provider attempt has a 20-second timeout. A configured fallback gets one attempt for eligible failures. Provider refusals end the call. The worker retries pending messages on later polls, and a failed drafting call uses a backend template based on the validated issues.
+- Intake checks for a stored message, a sender and usable content before calling the model. System instructions treat email text as data. Schema-guided generation and backend validation keep routing and shipment rules explicit.
+- The agent allows up to five model steps and 60 seconds per provider attempt. A retryable provider API error can start one fresh run on the fallback. The classifier and draft writer have independent 20-second timeouts per attempt. If drafting fails, the backend uses a template based on the verified issues.
 - PostgreSQL polling keeps the demo easy to run with one worker. A shared queue would need atomic claims, bounded retries, and a way to isolate persistent failures.
 - Shipment processing uses one email and one set of package dimensions. An expanded workflow could add conversation state, multiple packages, and a connection to a pricing system.
 - JSON logs allow local trace inspection by email ID. Long-term operations would need restricted log access, retention controls, and alerts for stalled work or provider failures.
