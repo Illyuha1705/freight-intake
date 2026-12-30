@@ -6,7 +6,9 @@ import { AppModule } from '../../dist/app.module.js';
 import { EmailService } from '../../dist/emails/email.service.js';
 import { LlmClient, type StructuredRequest } from '../../dist/llm/llm-client.js';
 import { LlmConfig } from '../../dist/llm/llm-config.js';
+import { shipmentDetailsSchema } from '../../dist/llm/schemas/shipment-details.schema.js';
 import { QuoteIntakeService } from '../../dist/email-intake/quote-intake.service.js';
+import { QuoteProcessingService } from '../../dist/shipments/quote-processing.service.js';
 import { expectJsonSchema } from '../expect-json-schema.js';
 
 type FixtureResult = Extract<Awaited<ReturnType<QuoteIntakeService['process']>>, { intent: string }>;
@@ -34,9 +36,6 @@ export async function verifyLlmFixture(name: string): Promise<void> {
   ]);
   const expected: FixtureResult = JSON.parse(expectedJson);
   const expectedStages = ['email_intent'];
-  if (expected.intent === 'quote_request') {
-    expectedStages.push('shipment_details');
-  }
   if ('handoff' in expected) {
     expectedStages.push('issue_message');
   }
@@ -47,6 +46,7 @@ export async function verifyLlmFixture(name: string): Promise<void> {
     app = await NestFactory.createApplicationContext(AppModule, { logger: false, abortOnError: false });
     app.get(LlmConfig).getProviders();
     const intake = app.get(QuoteIntakeService);
+    const validate = vi.spyOn(app.get(QuoteProcessingService), 'validateShipment');
     const llm = app.get(LlmClient);
     const emailService = app.get(EmailService);
 
@@ -71,6 +71,10 @@ export async function verifyLlmFixture(name: string): Promise<void> {
     });
 
     const actual = await intake.process(email);
+    expect(validate.mock.calls.length > 0).toBe(expected.intent === 'quote_request');
+    for (const [shipment] of validate.mock.calls) {
+      expectJsonSchema(shipmentDetailsSchema, shipment, 'validate_shipment');
+    }
     expect(completed.map(({ request }) => request.schemaName)).toEqual(expectedStages);
     for (const { request, result } of completed) {
       expectJsonSchema(request.schema, result, request.schemaName);

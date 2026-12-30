@@ -16,7 +16,7 @@ test.each(['relevant', 'unrelated', 'missing-details', 'unsupported'])(
 
     expectJsonSchema(emailIntentSchema, { intent: fixture.intent }, 'email_intent');
     if (fixture.intent === 'quote_request') {
-      expectJsonSchema(shipmentDetailsSchema, fixture.shipment, 'shipment_details');
+      expectJsonSchema(shipmentDetailsSchema, fixture.shipment, 'validate_shipment');
       if (fixture.status !== 'ready_for_pricing') {
         expectJsonSchema(issueMessageSchema, { message: fixture.handoff?.draft }, 'issue_message');
       }

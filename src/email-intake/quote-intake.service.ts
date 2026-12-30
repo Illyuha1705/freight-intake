@@ -1,9 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { FreightIntakeAgent } from '../agent/freight-intake.agent.js';
 import { EmailParser } from '../emails/email-parser.js';
 import { EmailService } from '../emails/email.service.js';
-import { QuoteProcessingService, type QuoteProcessingResult } from '../shipments/quote-processing.service.js';
+import type { QuoteProcessingResult } from '../shipments/quote-processing.service.js';
 import { EmailClassifier } from './classification/email-classifier.js';
-import { ShipmentExtractor } from './extraction/shipment-extractor.js';
 
 type IntakeResult =
   | {
@@ -20,8 +20,7 @@ export class QuoteIntakeService {
   constructor(
     private readonly emailParser: EmailParser,
     private readonly classifier: EmailClassifier,
-    private readonly extractor: ShipmentExtractor,
-    private readonly quotes: QuoteProcessingService,
+    private readonly agent: FreightIntakeAgent,
     private readonly emailService: EmailService,
   ) {}
 
@@ -59,8 +58,7 @@ export class QuoteIntakeService {
       };
     }
 
-    const rawExtraction = await this.extractor.extract(subject, body, emailId);
-    const result = await this.quotes.process(rawExtraction, sender, emailId);
+    const result = await this.agent.run({ subject, body, sender, emailId });
     if ('handoff' in result) {
       this.emailService.sendEmail(result.handoff, emailId);
     }

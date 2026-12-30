@@ -63,7 +63,7 @@ test('drafts a clarification only when explicitly requested for a supported ship
   expect(humanize.mock.calls).toEqual([['sender', validation.issues, '42']]);
 });
 
-test('routes an unsupported shipment with missing details to the coordinator', async () => {
+test('prepares a coordinator draft for an unsupported shipment with missing details', async () => {
   const { service, humanize } = setup();
   const draft = 'Please review this rail request and confirm the total weight.';
   humanize.mockResolvedValue(draft);
@@ -72,7 +72,7 @@ test('routes an unsupported shipment with missing details to the coordinator', a
   await expect(service.draftCustomerReply(validation, 'sender@example.test')).rejects.toThrow('A customer reply requires');
   expect(humanize).not.toHaveBeenCalled();
 
-  const result = await service.process(raw, 'sender@example.test', '41');
+  const result = await service.escalateToCoordinator(validation, '41');
 
   const issues = [
     { type: 'unsupported', message: 'Requested transport mode: rail. The demo supports air freight.' },

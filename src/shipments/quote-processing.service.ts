@@ -37,18 +37,6 @@ export class QuoteProcessingService {
     private readonly humanizer: IssueHumanizer,
   ) {}
 
-  async process(rawExtraction: unknown, sender: string, emailId?: string): Promise<QuoteProcessingResult> {
-    const validation = this.validateShipment(rawExtraction, emailId);
-    switch (validation.status) {
-      case 'ready_for_pricing':
-        return this.createPricingRequest(validation);
-      case 'missing_details':
-        return this.draftCustomerReply(validation, sender, emailId);
-      case 'unsupported':
-        return this.escalateToCoordinator(validation, emailId);
-    }
-  }
-
   validateShipment(rawExtraction: unknown, emailId?: string): ShipmentValidation {
     const shipment = this.validator.normalizeExtraction(rawExtraction);
     const validation = this.validator.validate(shipment);
