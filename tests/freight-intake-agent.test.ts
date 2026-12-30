@@ -1,0 +1,125 @@
+import { Logger } from '@nestjs/common';
+import { ToolChoiceViolationError } from 'ai';
+import { afterEach, expect, test, vi } from 'vitest';
+import { FreightIntakeAgent } from '../dist/agent/freight-intake.agent.js';
+import { LanguageModelProvider } from '../dist/llm/language-model.provider.js';
+import { LlmConfig } from '../dist/llm/llm-config.js';
+import { IssueHumanizer } from '../dist/shipments/issues/issue-humanizer.js';
+import { QuoteProcessingService } from '../dist/shipments/quote-processing.service.js';
+import { ShipmentValidator } from '../dist/shipments/shipment-validator.js';
+
+Logger.overrideLogger(false);
+afterEach(() => vi.unstubAllGlobals());
+
+const email = {
+  subject: 'Air quote HEL to VIE',
+  body: 'One crate, 73 x 58 x 40 cm.',
+  sender: 'shipper@example.test',
+  emailId: '42',
+};
+const shipment = {
+  transportMode: 'air',
+  origin: 'HEL',
+  destination: 'VIE',
+  totalWeight: null,
+  dimensions: { length: 73, width: 58, height: 40, unit: 'cm', source: '73 x 58 x 40 cm' },
+};
+const totalWeight = { value: 134, unit: 'kg', source: '134 kg' };
+
+function setup(...steps: Array<[string, object?] | Response>) {
+  const requests: Array<{ url: string; body: string }> = [];
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (url, options) => {
+    requests.push({ url: String(url), body: String(options?.body) });
+    const step = steps.shift();
+    if (!step) throw new Error('Unexpected model call');
+    if (step instanceof Response) return step;
+    const [name, input = {}] = step;
+    const id = requests.length;
+    return Response.json({
+      id: `resp_${id}`,
+      status: 'completed',
+      output: [{
+        type: 'function_call', id: `fc_${id}`, call_id: `call_${id}`, name, arguments: JSON.stringify(input),
+      }],
+    });
+  }));
+  const config = new LlmConfig();
+  vi.spyOn(config, 'getProviders').mockReturnValue([
+    { provider: 'openai', apiKey: 'test', model: 'test-model' },
+    { provider: 'azure', apiKey: 'test', deployment: 'test-deployment', baseURL: 'https://azure.example.test/openai/v1' },
+  ]);
+  const models = new LanguageModelProvider(config);
+  const humanizer = new IssueHumanizer({
+    generate: vi.fn().mockResolvedValue({ message: 'Please confirm the weight.' }),
+  });
+  const quotes = new QuoteProcessingService(new ShipmentValidator(), humanizer);
+  return { agent: new FreightIntakeAgent(models, quotes), requests };
+}
+
+test('uses corrected facts and stops at the pricing tool without a final text generation', async () => {
+  const { agent, requests } = setup(
+    ['validate_shipment', shipment],
+    ['validate_shipment', { ...shipment, totalWeight }],
+    ['create_pricing_request'],
+  );
+  const body = email.body + ' Gross weight 134 kg.';
+  const result = await agent.run({ ...email, body });
+  expect(result).toMatchObject({
+    status: 'ready_for_pricing',
+    pricingRequest: { origin: 'HEL', destination: 'VIE', totalWeight: { value: 134, unit: 'kg' } },
+  });
+  expect(requests).toHaveLength(3);
+  const [initial, correction, pricing] = requests.map(request => JSON.parse(request.body));
+  expect(initial).toMatchObject({ store: false, parallel_tool_calls: false, tool_choice: 'required' });
+  expect(JSON.parse(initial.input.at(-1).content[0].text)).toEqual({ subject: email.subject, body });
+  expect(JSON.parse(correction.input.at(-1).output).status).toBe('missing_details');
+  expect(JSON.parse(pricing.input.at(-1).output).status).toBe('ready_for_pricing');
+});
+
+test('lets the model recover from a rejected action and returns the actual draft', async () => {
+  const { agent, requests } = setup(
+    ['validate_shipment', shipment],
+    ['create_pricing_request'],
+    ['draft_customer_reply'],
+  );
+  expect(await agent.run(email)).toMatchObject({
+    status: 'missing_details',
+    handoff: { recipient: 'sender', email: email.sender, draft: 'Please confirm the weight.' },
+  });
+  expect(requests[2].body).toContain('Pricing requires');
+});
+
+test('stops repeated validation after five steps without treating it as a final action', async () => {
+  const steps = Array.from({ length: 5 }, (): [string, object] => ['validate_shipment', shipment]);
+  const { agent, requests } = setup(...steps);
+  await expect(agent.run(email)).rejects.toThrow('exactly one successful final action');
+  expect(requests).toHaveLength(5);
+});
+
+test('rejects a text-only claim of success without retrying on the fallback model', async () => {
+  const { agent, requests } = setup(Response.json({
+    id: 'resp_text',
+    status: 'completed',
+    output: [{
+      type: 'message', id: 'msg_text', role: 'assistant', status: 'completed',
+      content: [{ type: 'output_text', text: 'Pricing request created.', annotations: [] }],
+    }],
+  }));
+  await expect(agent.run(email)).rejects.toBeInstanceOf(ToolChoiceViolationError);
+  expect(requests).toHaveLength(1);
+});
+
+test('a retryable provider failure starts a fresh run with independent validation', async () => {
+  const { agent, requests } = setup(
+    ['validate_shipment', { ...shipment, transportMode: 'rail' }],
+    Response.json({ error: { message: 'Rate limit', type: 'rate_limit_error' } }, { status: 429 }),
+    ['escalate_to_coordinator'],
+    ['validate_shipment', { ...shipment, transportMode: 'rail' }],
+    ['escalate_to_coordinator'],
+  );
+  const result = await agent.run({ ...email, subject: 'Rail quote HEL to VIE' });
+  expect(result).toMatchObject({ status: 'unsupported', handoff: { recipient: 'coordinator' } });
+  expect(requests[2].url).toContain('azure.example.test');
+  expect(requests[3].body).toContain('Call validate_shipment');
+  expect(requests).toHaveLength(5);
+});
