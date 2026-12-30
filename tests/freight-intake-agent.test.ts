@@ -54,7 +54,7 @@ function setup(...steps: Array<[string, object?] | Response>) {
     generate: vi.fn().mockResolvedValue({ message: 'Please confirm the weight.' }),
   });
   const quotes = new QuoteProcessingService(new ShipmentValidator(), humanizer);
-  return { agent: new FreightIntakeAgent(models, quotes), requests };
+  return { agent: new FreightIntakeAgent(models, quotes), requests, quotes };
 }
 
 test('keeps the agent instructions separate from the email across steps and providers', async () => {
@@ -108,6 +108,43 @@ test('lets the model recover from a rejected action and returns the actual draft
     handoff: { recipient: 'sender', email: email.sender, draft: 'Please confirm the weight.' },
   });
   expect(requests[2].body).toContain('Pricing requires');
+});
+
+test('a malformed correction invalidates the previous shipment before the next action', async () => {
+  const { agent, requests, quotes } = setup(
+    ['validate_shipment', { ...shipment, totalWeight }],
+    Response.json({
+      id: 'resp_broken',
+      status: 'completed',
+      output: [{
+        type: 'function_call', id: 'fc_broken', call_id: 'call_broken', name: 'validate_shipment', arguments: '{"origin":',
+      }],
+    }),
+    ['create_pricing_request'],
+    ['validate_shipment', shipment],
+    ['draft_customer_reply'],
+  );
+  const pricing = vi.spyOn(quotes, 'createPricingRequest');
+  expect(await agent.run(email)).toMatchObject({ status: 'missing_details' });
+  expect(pricing).not.toHaveBeenCalled();
+  expect(requests[3].body).toContain('Call validate_shipment');
+});
+
+test('a model response with duplicate final calls can only create one draft', async () => {
+  const { agent, requests, quotes } = setup(
+    ['validate_shipment', shipment],
+    Response.json({
+      id: 'resp_duplicate',
+      status: 'completed',
+      output: ['a', 'b'].map(id => ({
+        type: 'function_call', id: `fc_${id}`, call_id: `call_${id}`, name: 'draft_customer_reply', arguments: '{}',
+      })),
+    }),
+  );
+  const draft = vi.spyOn(quotes, 'draftCustomerReply');
+  expect(await agent.run(email)).toMatchObject({ handoff: { recipient: 'sender' } });
+  expect(draft).toHaveBeenCalledOnce();
+  expect(requests).toHaveLength(2);
 });
 
 test('stops repeated validation after five steps without treating it as a final action', async () => {

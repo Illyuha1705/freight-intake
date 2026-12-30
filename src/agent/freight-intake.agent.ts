@@ -51,6 +51,13 @@ export class FreightIntakeAgent {
       maxRetries: 0,
       timeout: 60_000,
       stopWhen: [isStepCount(5), () => state.finalAction !== undefined],
+      repairToolCall: async ({ toolCall }) => {
+        // Malformed corrections never reach the validator. Let the model retry with fresh data.
+        if (toolCall.toolName === 'validate_shipment') {
+          state.clearValidation();
+        }
+        return null;
+      },
       onToolExecutionStart: ({ toolCall }) => {
         this.logger.log({
           event: 'agent_tool_call',

@@ -65,6 +65,23 @@ test('a failed correction clears the previous validation', async () => {
   await expect(tools.draft_customer_reply.execute({}, call)).rejects.toThrow('validate_shipment');
 });
 
+test('blocks competing calls while drafting and preserves the first successful result', async () => {
+  const { tools, state, generate } = setup();
+  await tools.validate_shipment.execute(shipment, call);
+
+  const first = tools.draft_customer_reply.execute({}, call);
+  const duplicate = tools.draft_customer_reply.execute({}, call);
+  expect(() => tools.validate_shipment.execute(shipment, call)).toThrow('already in progress');
+  await expect(duplicate).rejects.toThrow('already in progress');
+  const result = await first;
+
+  await expect(tools.draft_customer_reply.execute({}, call)).rejects.toThrow('final action');
+  expect(() => tools.validate_shipment.execute(shipment, call)).toThrow('final action');
+  expect(generate).toHaveBeenCalledOnce();
+  expect(state.finalAction).toBe('draft_customer_reply');
+  expect(state.getResult()).toBe(result);
+});
+
 test('interleaved runs keep their own validation, sender and email ID', async () => {
   const { quotes, tools, generate } = setup();
   const other = createFreightIntakeTools(quotes, { sender: 'other@example.test', emailId: '43' });
