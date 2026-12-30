@@ -1,15 +1,8 @@
 import { readFile } from 'node:fs/promises';
-import { createAzure } from '@ai-sdk/azure';
-import { createOpenAI } from '@ai-sdk/openai';
 import { Injectable, Logger } from '@nestjs/common';
-import { APICallError, generateText, jsonSchema, NoObjectGeneratedError, Output, type LanguageModel } from 'ai';
+import { APICallError, generateText, jsonSchema, NoObjectGeneratedError, Output } from 'ai';
+import { LanguageModelProvider, type ModelTarget } from './language-model.provider.js';
 import { LlmClient, type StructuredRequest } from './llm-client.js';
-import { LlmConfig, type LlmProviderConfig } from './llm-config.js';
-
-interface ModelTarget {
-  provider: LlmProviderConfig['provider'];
-  model: LanguageModel;
-}
 
 class LlmRefusalError extends Error {
   override readonly name = 'LlmRefusalError';
@@ -18,9 +11,8 @@ class LlmRefusalError extends Error {
 @Injectable()
 export class AiSdkLlmClient implements LlmClient {
   private readonly logger = new Logger(AiSdkLlmClient.name);
-  private targets?: ModelTarget[];
 
-  constructor(private readonly config: LlmConfig) {}
+  constructor(private readonly modelProvider: LanguageModelProvider) {}
 
   async generate(request: StructuredRequest): Promise<unknown> {
     const promptParts = await Promise.all([
@@ -28,11 +20,7 @@ export class AiSdkLlmClient implements LlmClient {
       readFile(request.promptFile, 'utf8'),
     ]);
     const instructions = promptParts.map((part) => part.trim()).join('\n\n');
-    this.targets ??= this.config.getProviders().map((provider) => ({
-      provider: provider.provider,
-      model: this.createModel(provider),
-    }));
-    const [primary, fallback] = this.targets;
+    const { primary, fallback } = this.modelProvider.getModels();
     try {
       return await this.generateWith(primary, request, instructions);
     } catch (error) {
@@ -51,15 +39,6 @@ export class AiSdkLlmClient implements LlmClient {
       });
       return this.generateWith(fallback, request, instructions);
     }
-  }
-
-  private createModel(config: LlmProviderConfig): LanguageModel {
-    if (config.provider === 'azure') {
-      return createAzure({ baseURL: config.baseURL, apiKey: config.apiKey })
-        .responses(config.deployment);
-    }
-    return createOpenAI({ apiKey: config.apiKey, baseURL: 'https://api.openai.com/v1' })
-      .responses(config.model);
   }
 
   private async generateWith(

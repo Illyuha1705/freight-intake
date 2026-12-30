@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { Logger } from '@nestjs/common';
 import { AiSdkLlmClient } from '../dist/llm/ai-sdk-llm-client.js';
+import { LanguageModelProvider } from '../dist/llm/language-model.provider.js';
 import { LlmConfig } from '../dist/llm/llm-config.js';
 import { emailIntentSchema } from '../dist/llm/schemas/email-intent.schema.js';
 
@@ -42,12 +43,16 @@ const azureRequest = {
   format: outputFormat,
 };
 
-function createClient(env: Record<string, string>) {
+function stubProviderEnv(env: Record<string, string>) {
   const providerVariables = [...Object.keys(openAiEnv), ...Object.keys(azureEnv), 'LLM_FALLBACK_PROVIDER'];
   for (const variable of providerVariables) {
     vi.stubEnv(variable, env[variable]);
   }
-  return new AiSdkLlmClient(new LlmConfig());
+}
+
+function createClient(env: Record<string, string>) {
+  stubProviderEnv(env);
+  return new AiSdkLlmClient(new LanguageModelProvider(new LlmConfig()));
 }
 
 function mockProviderResponses(...responses: Response[]) {
@@ -80,6 +85,21 @@ function successResponse() {
 function providerError(status: number, code: string, message: string) {
   return Response.json({ error: { code, message, type: 'invalid_request_error' } }, { status });
 }
+
+test('loads the primary and fallback models on first use and reuses both instances', () => {
+  stubProviderEnv({ ...openAiEnv, ...azureEnv, LLM_PROVIDER: 'azure', LLM_FALLBACK_PROVIDER: 'openai' });
+  const config = new LlmConfig();
+  const getProviders = vi.spyOn(config, 'getProviders');
+  const provider = new LanguageModelProvider(config);
+  expect(getProviders).not.toHaveBeenCalled();
+
+  const { primary, fallback } = provider.getModels();
+  expect(primary.provider).toBe('azure');
+  expect(fallback?.provider).toBe('openai');
+  expect(provider.getModels().primary.model).toBe(primary.model);
+  expect(provider.getModels().fallback?.model).toBe(fallback?.model);
+  expect(getProviders).toHaveBeenCalledOnce();
+});
 
 test('uses the configured OpenAI model with only OpenAI credentials', async () => {
   const client = createClient(openAiEnv);
