@@ -14,7 +14,9 @@ export interface PricingRequest {
   dimensions: { length: number; width: number; height: number; unit: DimensionUnit };
 }
 
-type ShipmentValidation = { pricingRequest: PricingRequest } | { issues: ShipmentIssue[] };
+export type ShipmentValidation =
+  | { status: 'ready_for_pricing'; shipment: ShipmentDetails & PricingRequest; issues: [] }
+  | { status: 'missing_details' | 'unsupported'; shipment: ShipmentDetails; issues: ShipmentIssue[] };
 
 const decimalNumber = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 
@@ -99,9 +101,7 @@ export class ShipmentValidator {
   }
 
   validate(shipment: ShipmentDetails): ShipmentValidation {
-    const { transportMode, totalWeight, dimensions } = shipment;
-    const origin = shipment.origin?.trim();
-    const destination = shipment.destination?.trim();
+    const { transportMode, origin, destination, totalWeight, dimensions } = shipment;
     const weight = totalWeight?.value;
     const weightUnit = totalWeight?.unit;
     const length = dimensions?.length;
@@ -110,20 +110,24 @@ export class ShipmentValidator {
     const dimensionUnit = dimensions?.unit;
 
     const supportedMode = transportMode === null || transportMode === 'air';
+    const hasOrigin = typeof origin === 'string' && origin.trim().length > 0;
+    const hasDestination = typeof destination === 'string' && destination.trim().length > 0;
     const hasWeight = typeof weight === 'number' && weight > 0;
     const hasDimensions =
       typeof length === 'number' && length > 0
       && typeof width === 'number' && width > 0
       && typeof height === 'number' && height > 0;
 
-    if (supportedMode && origin && destination && hasWeight && weightUnit && hasDimensions && dimensionUnit) {
+    if (supportedMode && hasOrigin && hasDestination && hasWeight && weightUnit && hasDimensions && dimensionUnit) {
       return {
-        pricingRequest: {
+        status: 'ready_for_pricing',
+        issues: [],
+        shipment: {
           transportMode,
           origin,
           destination,
-          totalWeight: { value: weight, unit: weightUnit },
-          dimensions: { length, width, height, unit: dimensionUnit },
+          totalWeight: { value: weight, unit: weightUnit, source: totalWeight.source },
+          dimensions: { length, width, height, unit: dimensionUnit, source: dimensions.source },
         },
       };
     }
@@ -132,10 +136,10 @@ export class ShipmentValidator {
     if (!supportedMode) {
       issues.push({ type: 'unsupported', message: `Requested transport mode: ${transportMode}. The demo supports air freight.` });
     }
-    if (!origin) {
+    if (!hasOrigin) {
       issues.push({ type: 'missing_details', message: 'Origin of the shipment' });
     }
-    if (!destination) {
+    if (!hasDestination) {
       issues.push({ type: 'missing_details', message: 'Destination of the shipment' });
     }
     if (!hasWeight) {
@@ -149,6 +153,6 @@ export class ShipmentValidator {
       issues.push({ type: 'missing_details', message: 'Unit of the stated package dimensions' });
     }
 
-    return { issues };
+    return { status: supportedMode ? 'missing_details' : 'unsupported', shipment, issues };
   }
 }

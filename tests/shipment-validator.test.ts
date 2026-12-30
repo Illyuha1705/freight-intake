@@ -10,7 +10,7 @@ const completeShipment = {
   dimensions: { length: 111, width: 72, height: 54, unit: 'cm', source: '111 x 72 x 54 cm' },
 };
 
-test('prepares a pricing request from numeric strings and unit aliases', () => {
+test('normalizes numeric strings and unit aliases while retaining source evidence', () => {
   const raw = {
     ...completeShipment,
     totalWeight: { value: '346.5', unit: ' LBS. ', source: 'Gross weight 346.5 lbs' },
@@ -21,12 +21,12 @@ test('prepares a pricing request from numeric strings and unit aliases', () => {
   const result = validator.validate(validator.normalizeExtraction(raw));
 
   expect(result).toEqual({
-    pricingRequest: {
-      transportMode: 'air',
-      origin: 'OSL',
-      destination: 'YUL',
-      totalWeight: { value: 346.5, unit: 'lb' },
-      dimensions: { length: 111, width: 72, height: 54, unit: 'cm' },
+    status: 'ready_for_pricing',
+    issues: [],
+    shipment: {
+      ...completeShipment,
+      totalWeight: { ...completeShipment.totalWeight, source: raw.totalWeight.source },
+      dimensions: { ...completeShipment.dimensions, source: raw.dimensions.source },
     },
   });
   expect(raw).toEqual(original);
@@ -41,7 +41,8 @@ test('asks for the units when weight and dimension units are swapped', () => {
 
   const result = validator.validate(validator.normalizeExtraction(raw));
 
-  expect(result).toEqual({
+  expect(result).toMatchObject({
+    status: 'missing_details',
     issues: [
       { type: 'missing_details', message: 'Unit of the stated total shipment weight' },
       { type: 'missing_details', message: 'Unit of the stated package dimensions' },
@@ -59,7 +60,8 @@ test('collects missing details for an incomplete route and unusable measurements
 
   const result = validator.validate(validator.normalizeExtraction(raw));
 
-  expect(result).toEqual({
+  expect(result).toMatchObject({
+    status: 'missing_details',
     issues: [
       { type: 'missing_details', message: 'Destination of the shipment' },
       { type: 'missing_details', message: 'Total shipment weight with its unit' },
@@ -73,7 +75,8 @@ test('flags an unsupported mode even when the shipment details are complete', ()
 
   const result = validator.validate(validator.normalizeExtraction(raw));
 
-  expect(result).toEqual({
+  expect(result).toMatchObject({
+    status: 'unsupported',
     issues: [
       { type: 'unsupported', message: 'Requested transport mode: road. The demo supports air freight.' },
     ],

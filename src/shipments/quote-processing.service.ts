@@ -2,19 +2,31 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { EmailHandoff } from '../emails/email.service.js';
 import type { ShipmentDetails } from '../llm/schemas/shipment-details.schema.js';
 import { IssueHumanizer } from './issues/issue-humanizer.js';
-import { ShipmentValidator, type PricingRequest, type ShipmentIssue } from './shipment-validator.js';
+import {
+  ShipmentValidator,
+  type PricingRequest,
+  type ShipmentIssue,
+  type ShipmentValidation,
+} from './shipment-validator.js';
 
 const missingDetailsList = new Intl.ListFormat('en', { type: 'conjunction' });
 
-export type QuoteProcessingResult = { summary: string } & (
-  | { status: 'ready_for_pricing'; shipment: ShipmentDetails; pricingRequest: PricingRequest }
-  | {
-    status: 'missing_details' | 'unsupported';
-    shipment: ShipmentDetails;
-    issues: ShipmentIssue[];
-    handoff: EmailHandoff;
-  }
-);
+type PricingResult = {
+  status: 'ready_for_pricing';
+  shipment: ShipmentDetails;
+  pricingRequest: PricingRequest;
+  summary: string;
+};
+
+type HandoffResult = {
+  status: 'missing_details' | 'unsupported';
+  shipment: ShipmentDetails;
+  issues: ShipmentIssue[];
+  handoff: EmailHandoff;
+  summary: string;
+};
+
+export type QuoteProcessingResult = PricingResult | HandoffResult;
 
 @Injectable()
 export class QuoteProcessingService {
@@ -26,33 +38,82 @@ export class QuoteProcessingService {
   ) {}
 
   async process(rawExtraction: unknown, sender: string, emailId?: string): Promise<QuoteProcessingResult> {
+    const validation = this.validateShipment(rawExtraction, emailId);
+    switch (validation.status) {
+      case 'ready_for_pricing':
+        return this.createPricingRequest(validation);
+      case 'missing_details':
+        return this.draftCustomerReply(validation, sender, emailId);
+      case 'unsupported':
+        return this.escalateToCoordinator(validation, emailId);
+    }
+  }
+
+  validateShipment(rawExtraction: unknown, emailId?: string): ShipmentValidation {
     const shipment = this.validator.normalizeExtraction(rawExtraction);
     const validation = this.validator.validate(shipment);
-    if ('pricingRequest' in validation) {
-      this.logger.log({
-        event: 'shipment_validated',
-        emailId,
-        status: 'ready_for_pricing',
-        issueCount: 0,
-        issues: [],
-      });
-      return {
-        status: 'ready_for_pricing',
-        summary: 'The shipment details are complete and the request is ready for pricing.',
-        shipment,
-        pricingRequest: validation.pricingRequest,
-      };
+    this.logger.log({
+      event: 'shipment_validated',
+      emailId,
+      status: validation.status,
+      issueCount: validation.issues.length,
+      issues: validation.issues,
+    });
+    return validation;
+  }
+
+  createPricingRequest(validation: ShipmentValidation): PricingResult {
+    if (validation.status !== 'ready_for_pricing') {
+      throw new Error('Pricing requires a complete, supported shipment');
     }
 
-    const { issues } = validation;
+    const { shipment } = validation;
+    const { totalWeight, dimensions } = shipment;
+    return {
+      status: validation.status,
+      summary: 'The shipment details are complete and the request is ready for pricing.',
+      shipment,
+      pricingRequest: {
+        transportMode: shipment.transportMode,
+        origin: shipment.origin.trim(),
+        destination: shipment.destination.trim(),
+        totalWeight: { value: totalWeight.value, unit: totalWeight.unit },
+        dimensions: {
+          length: dimensions.length,
+          width: dimensions.width,
+          height: dimensions.height,
+          unit: dimensions.unit,
+        },
+      },
+    };
+  }
 
+  async draftCustomerReply(validation: ShipmentValidation, sender: string, emailId?: string): Promise<HandoffResult> {
+    if (validation.status !== 'missing_details') {
+      throw new Error('A customer reply requires missing details on a supported shipment');
+    }
+    const draft = await this.humanizer.humanize('sender', validation.issues, emailId);
+    return {
+      ...validation,
+      summary: this.issueSummary(validation.issues),
+      handoff: { recipient: 'sender', email: sender, draft },
+    };
+  }
+
+  async escalateToCoordinator(validation: ShipmentValidation, emailId?: string): Promise<HandoffResult> {
+    if (validation.status !== 'unsupported') {
+      throw new Error('Coordinator review requires an unsupported shipment');
+    }
+    const draft = await this.humanizer.humanize('coordinator', validation.issues, emailId);
+    return {
+      ...validation,
+      summary: this.issueSummary(validation.issues),
+      handoff: { recipient: 'coordinator', draft },
+    };
+  }
+
+  private issueSummary(issues: ShipmentIssue[]): string {
     const unsupportedIssue = issues.find(({ type }) => type === 'unsupported');
-    const status = unsupportedIssue ? 'unsupported' : 'missing_details';
-    const recipient = unsupportedIssue ? 'coordinator' : 'sender';
-    this.logger.log({ event: 'shipment_validated', emailId, status, issueCount: issues.length, issues });
-    const draft = await this.humanizer.humanize(recipient, issues, emailId);
-    const handoff: EmailHandoff = recipient === 'sender' ? { recipient, email: sender, draft } : { recipient, draft };
-
     const summary = unsupportedIssue ? [unsupportedIssue.message] : [];
     const missingDetails = issues
       .filter(({ type }) => type === 'missing_details')
@@ -60,16 +121,10 @@ export class QuoteProcessingService {
     if (missingDetails.length) {
       summary.push(`The request still needs ${missingDetailsList.format(missingDetails)}.`);
     }
-    summary.push(recipient === 'sender'
-      ? 'A clarification draft is ready for the sender.'
-      : 'A draft is ready for coordinator review.');
+    summary.push(unsupportedIssue
+      ? 'A draft is ready for coordinator review.'
+      : 'A clarification draft is ready for the sender.');
 
-    return {
-      status,
-      summary: summary.join(' '),
-      shipment,
-      issues,
-      handoff,
-    };
+    return summary.join(' ');
   }
 }
