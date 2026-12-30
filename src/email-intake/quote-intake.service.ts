@@ -24,7 +24,7 @@ export class QuoteIntakeService {
     private readonly emailService: EmailService,
   ) {}
 
-  async process(source: Buffer | null, emailId?: string): Promise<IntakeResult> {
+  async process(source: Buffer | null, emailId?: string, previousQuote?: QuoteProcessingResult): Promise<IntakeResult> {
     if (!source) {
       return {
         skipped: 'message_too_large',
@@ -49,7 +49,12 @@ export class QuoteIntakeService {
       };
     }
 
-    const intent = await this.classifier.classify(subject, body, emailId);
+    const previousContext = previousQuote?.status === 'missing_details'
+      && previousQuote.handoff?.recipient === 'sender'
+      && previousQuote.handoff.email === sender
+      ? { shipment: previousQuote.shipment, issues: previousQuote.issues }
+      : undefined;
+    const intent = await this.classifier.classify(subject, body, emailId, previousContext);
     this.logger.log({ event: 'email_classified', emailId, intent });
     if (intent === 'ignore_unrelated') {
       return {
@@ -58,10 +63,13 @@ export class QuoteIntakeService {
       };
     }
 
-    const result = await this.agent.run({ subject, body, sender, emailId });
+    const result = await this.agent.run({
+      subject, body, sender, emailId,
+      previousContext: intent === 'quote_reply' ? previousContext : undefined,
+    });
     if ('handoff' in result) {
       this.emailService.sendEmail(result.handoff, emailId);
     }
-    return { intent, ...result };
+    return { intent: 'quote_request', ...result };
   }
 }

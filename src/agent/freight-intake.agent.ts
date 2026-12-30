@@ -2,7 +2,9 @@ import { readFile } from 'node:fs/promises';
 import { Injectable, Logger } from '@nestjs/common';
 import { APICallError, isStepCount, ToolLoopAgent } from 'ai';
 import { LanguageModelProvider, type ModelTarget } from '../llm/language-model.provider.js';
-import { QuoteProcessingService, type QuoteProcessingResult } from '../shipments/quote-processing.service.js';
+import {
+  QuoteProcessingService, type OpenQuoteContext, type QuoteProcessingResult,
+} from '../shipments/quote-processing.service.js';
 import { AgentRunState } from './agent-run-state.js';
 import { createFreightIntakeTools } from './freight-intake.tools.js';
 
@@ -15,6 +17,7 @@ interface QuoteEmail {
   body: string;
   sender: string;
   emailId?: string;
+  previousContext?: OpenQuoteContext;
 }
 
 @Injectable()
@@ -40,7 +43,7 @@ export class FreightIntakeAgent {
   }
 
   private async runWith(target: ModelTarget, email: QuoteEmail): Promise<QuoteProcessingResult> {
-    const { subject, body, sender, emailId } = email;
+    const { subject, body, sender, emailId, previousContext } = email;
     const state = new AgentRunState();
     const agent = new ToolLoopAgent({
       model: target.model,
@@ -83,7 +86,7 @@ export class FreightIntakeAgent {
 
     const trace = { event: 'agent_run_trace', emailId, provider: target.provider, steps: state.history };
     try {
-      await agent.generate({ prompt: JSON.stringify({ subject, body }) });
+      await agent.generate({ prompt: JSON.stringify({ subject, body, previousContext }) });
       const result = state.getResult();
       this.logger.log({ ...trace, outcome: 'completed', finalAction: state.finalAction, status: result.status });
       return result;

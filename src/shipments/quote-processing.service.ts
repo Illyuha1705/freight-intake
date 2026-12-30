@@ -27,6 +27,7 @@ type HandoffResult = {
 };
 
 export type QuoteProcessingResult = PricingResult | HandoffResult;
+export type OpenQuoteContext = Pick<HandoffResult, 'shipment' | 'issues'>;
 
 @Injectable()
 export class QuoteProcessingService {

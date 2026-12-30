@@ -1,8 +1,5 @@
 import type { QueryRunner } from 'typeorm';
 
-const inbox = 'quotes@example.test';
-const sender = 'lotvin.2002@gmail.com';
-
 const demoEmails = [
   {
     messageId: 'freight-demo-quote@example.test',
@@ -19,7 +16,30 @@ const demoEmails = [
   },
 ];
 
-export async function seedDemoEmail(queryRunner: QueryRunner): Promise<void> {
+const threadEmails = [
+  {
+    messageId: 'request@example.test',
+    subject: 'Air quote JFK to FRA',
+    body: ['Please quote air freight from JFK to FRA. One crate, 80 x 60 x 50 cm.'],
+  },
+  {
+    messageId: 'weight@example.test',
+    subject: 'Re: Air quote JFK to FRA',
+    body: ["Sure, it's 500 kg."],
+  },
+];
+
+const scenarios = {
+  default: {
+    inbox: 'quotes@example.test', sender: 'lotvin.2002@gmail.com', threadId: null, emails: demoEmails,
+  },
+  thread: {
+    inbox: 'thread-demo@example.test', sender: 'customer@example.test', threadId: 'thread-123', emails: threadEmails,
+  },
+};
+
+export async function seedDemoEmail(queryRunner: QueryRunner, scenario: keyof typeof scenarios = 'default'): Promise<void> {
+  const { inbox, sender, threadId, emails } = scenarios[scenario];
   const [mailbox]: { id: string }[] = await queryRunner.query(`
     INSERT INTO mailboxes (email)
     VALUES ($1)
@@ -31,7 +51,7 @@ export async function seedDemoEmail(queryRunner: QueryRunner): Promise<void> {
     return;
   }
 
-  for (const email of demoEmails) {
+  for (const email of emails) {
     const source = Buffer.from([
       `From: ${sender}`,
       `To: ${inbox}`,
@@ -45,8 +65,8 @@ export async function seedDemoEmail(queryRunner: QueryRunner): Promise<void> {
     ].join('\r\n'), 'utf8');
 
     await queryRunner.query(`
-      INSERT INTO inbound_emails (mailbox_id, source)
-      VALUES ($1, $2)
-    `, [mailbox.id, source]);
+      INSERT INTO inbound_emails (mailbox_id, thread_id, source)
+      VALUES ($1, $2, $3)
+    `, [mailbox.id, threadId, source]);
   }
 }

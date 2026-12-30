@@ -1,12 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { Injectable, Logger } from '@nestjs/common';
-import { APICallError, generateText, jsonSchema, NoObjectGeneratedError, Output } from 'ai';
+import { generateText, jsonSchema, NoObjectGeneratedError, Output } from 'ai';
 import { LanguageModelProvider, type ModelTarget } from './language-model.provider.js';
 import { LlmClient, type StructuredRequest } from './llm-client.js';
-
-class LlmRefusalError extends Error {
-  override readonly name = 'LlmRefusalError';
-}
+import { LlmRefusalError, permanentLlmFailure } from './llm-errors.js';
 
 @Injectable()
 export class AiSdkLlmClient implements LlmClient {
@@ -24,10 +21,7 @@ export class AiSdkLlmClient implements LlmClient {
     try {
       return await this.generateWith(primary, request, instructions);
     } catch (error) {
-      if (
-        !fallback || error instanceof LlmRefusalError
-        || (APICallError.isInstance(error) && !error.isRetryable)
-      ) {
+      if (!fallback || permanentLlmFailure(error)) {
         throw error;
       }
       this.logger.warn({

@@ -8,7 +8,7 @@ that need clarification or manual review.
 
 The backend selects one task for each call:
 
-- Classify whether the current email requests a freight quote or shipment.
+- Classify whether the current email starts a freight request or continues an open quote.
 - Draft a message for the recipient chosen by the backend using the supplied
   shipment issues.
 

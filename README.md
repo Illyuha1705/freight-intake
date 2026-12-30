@@ -33,6 +33,18 @@ The email says “Gross weight 134 kg.” The first tool call misses that detail
 
 See [the tool inputs and a rejected pricing attempt](BUSINESS_WORKFLOW.md) for the difference between a missed fact and a fact the sender never supplied.
 
+### Continue a quote across two emails
+
+The [first email](tests/fixtures/missing-details.eml) gives the route and dimensions. The [reply](tests/fixtures/weight-reply.eml) says “Sure, it's 500 kg.” The worker retrieves the open quote, the classifier identifies a reply and a fresh agent validates the combined shipment. The two emails retain separate results.
+
+Run this scenario offline with scripted responses and simulated storage.
+
+```sh
+npm run test:unit -- tests/email-intake-worker.test.ts -t "a weight reply"
+```
+
+See [how thread context is selected](BUSINESS_WORKFLOW.md#continuing-an-open-quote) for matching rules and the exact data sent to the model.
+
 ## Business cases
 
 | Email | Result | Model calls on the direct path |
@@ -48,11 +60,11 @@ These counts assume one classification, one validation and one final action for 
 
 ```mermaid
 flowchart TD
-    Inbox[(PostgreSQL inbox)] --> Intake[Parse and check email]
+    Inbox[(PostgreSQL inbox)] --> Intake[Read latest quote in thread and check email]
     Intake -->|Skipped| Save[(Save result and processed_at)]
-    Intake -->|Usable| Classifier[Classify email]
+    Intake -->|Email and eligible context| Classifier[Classify email]
     Classifier -->|Unrelated| Save
-    Classifier -->|Freight request| Agent[Agent chooses a tool]
+    Classifier -->|New request or reply| Agent[Agent chooses a tool]
     Agent -->|validate_shipment| Validate[Normalize and validate facts]
     Validate -->|Status and issues| Agent
     Agent -->|Final tool| Guard{Matches latest validation?}
@@ -67,7 +79,15 @@ flowchart TD
 1. [QuoteIntakeService](src/email-intake/quote-intake.service.ts) parses the EML, checks the sender and content, and classifies the subject and body. A freight request can use any transport mode.
 2. [FreightIntakeAgent](src/agent/freight-intake.agent.ts) creates a `ToolLoopAgent` and [tools](src/agent/freight-intake.tools.ts) for each provider attempt. The model supplies shipment facts as arguments to `validate_shipment`. It can correct an extraction after reading the validator's findings. See the [prompts](src/llm/templates) and [JSON schemas](src/llm/schemas).
 3. [QuoteProcessingService](src/shipments/quote-processing.service.ts) enforces which action the latest validation allows. It builds the pricing JSON or asks [IssueHumanizer](src/shipments/issues/issue-humanizer.ts) to draft from the recipient role and verified issues. A successful final tool ends the loop without another model call to summarize it.
-4. [EmailIntakeWorker](src/email-intake/worker/email-intake.worker.ts) saves the result in `inbound_emails.result` and sets `processed_at`. Each email starts fresh, including replies in the same thread.
+4. [EmailIntakeWorker](src/email-intake/worker/email-intake.worker.ts) saves the result in `inbound_emails.result` and sets `processed_at`. A reply can reuse the previous shipment and open issues. Each run has its own validation and tool history.
+
+### Why I chose Vercel AI SDK
+
+I chose Vercel AI SDK because its `ToolLoopAgent` fits the way I handle incomplete freight requests. It passes each tool result back to the model. When validation flags a missing weight, the agent can recheck the email and validate a value it overlooked, or draft a question if the sender left the weight out.
+
+I use the same typed tools with OpenAI and Azure OpenAI. I keep validation, recipient selection and database writes in NestJS. I use the SDK’s step callbacks to record the trace shown above.
+
+The number of model calls varies with each email. To control costs, I filter out unrelated messages before starting the agent and limit each run to five steps. The loop stops as soon as a final action succeeds.
 
 ## Run the demo with a live provider
 
@@ -83,7 +103,13 @@ Set `OPENAI_API_KEY` in `.env` using your [OpenAI API project key](https://platf
 docker compose up --build
 ```
 
-Compose applies the migration and seeds the mailbox on its first run. The seeded inbox has one complete quote request and one meeting email. The API health check is at `http://localhost:3000/health`.
+Compose applies migrations and seeds the mailbox on its first run. The seeded inbox has one complete quote request and one meeting email. The API health check is at `http://localhost:3000/health`.
+
+To add the optional two-email example in a separate demo mailbox, run the command below once. The running worker makes additional billable calls. Expect the reply on the next poll after the first email completes.
+
+```sh
+docker compose exec app npm run db:seed -- --thread
+```
 
 ### Run Nest locally
 
@@ -133,7 +159,7 @@ Run all four scenarios with `npm run test:llm`, or select one by name such as `m
 
    ```sh
    docker compose exec postgres psql -U freight -d freight_intake \
-     -c "SELECT id, processed_at, result FROM inbound_emails ORDER BY id;"
+     -c "SELECT id, attempt_count, processed_at, result FROM inbound_emails ORDER BY id;"
    ```
 
 3. Use the row ID to follow its decisions in the logs. Replace `1` with the chosen ID.
@@ -152,13 +178,15 @@ Read the JSON `message` field for the selected `emailId`. Use synthetic emails b
 | `agent_run_trace` | Tool outcomes for one provider attempt, with a final action and status or a failure reason. |
 | `agent_fallback`, `llm_fallback` | Provider switch for the agent or a separate structured call. |
 | `issue_message_template_used`, `mock_email_send` | Template fallback if drafting failed, then the simulated handoff. |
-| `mail_intake_result`, `mail_intake_failed` | Final summary after persistence or an error that leaves the email pending. |
+| `mail_intake_attempt`, `mail_intake_retry` | Worker attempt number and any error that leaves the email pending for the next poll. |
+| `mail_intake_result`, `mail_intake_failed` | Saved result or terminal failure with a reason and summary. |
+| `mail_intake_storage_failed` | The worker could not record an attempt or save an outcome. |
 
-To replay a demo email, clear its saved result and wait for the next poll. This triggers new provider calls.
+To replay a demo email, reset its attempt counter and saved result and wait for the next poll. This triggers new provider calls.
 
 ```sh
 docker compose exec postgres psql -U freight -d freight_intake \
-  -c "UPDATE inbound_emails SET processed_at = NULL, result = NULL WHERE id = 1;"
+  -c "UPDATE inbound_emails SET attempt_count = 0, processed_at = NULL, result = NULL WHERE id = 1;"
 ```
 
 Stop the demo with `docker compose down`.
@@ -188,8 +216,9 @@ The [missing-details fixture](tests/fixtures/missing-details.eml) covers the cla
 
 - Intake checks for a stored message, a sender and usable content before calling the model. System instructions treat email text as data. Schema-guided generation and backend validation keep routing and shipment rules explicit.
 - The agent allows up to five model steps and 60 seconds per provider attempt. A retryable provider API error can start one fresh run on the fallback. The classifier and draft writer have independent 20-second timeouts per attempt. If drafting fails, the backend uses a template based on the verified issues.
-- PostgreSQL polling keeps the demo easy to run with one worker. A shared queue would need atomic claims, bounded retries, and a way to isolate persistent failures.
-- Shipment processing uses one email and one set of package dimensions. An expanded workflow could add conversation state, multiple packages, and a connection to a pricing system.
+- The worker allows three processing attempts per email across polls, including the first attempt. It increments `attempt_count` in PostgreSQL before processing. Agent steps and provider fallback share that worker attempt. An explicit rejection by the classifier or agent, a non-retryable provider error, or an exhausted budget ends processing with `result.status = "failed"` and a timestamp in `processed_at`. The next reply becomes eligible on the next poll.
+- PostgreSQL polling keeps the demo easy to run with one worker. Multiple workers would need exclusive claims and idempotent delivery.
+- The demo tracks one open quote per mailbox and thread, with one set of package dimensions. The seed supplies `thread_id`. A mailbox integration would need to provide trusted thread and sender metadata.
 - JSON logs allow local trace inspection by email ID. Long-term operations would need restricted log access, retention controls, and alerts for stalled work or provider failures.
 
 ## Real-world usage

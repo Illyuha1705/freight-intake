@@ -6,9 +6,9 @@ A quote desk needs a complete shipment before it can request a rate. A missing w
 
 The [worker](src/email-intake/worker/email-intake.worker.ts) reads up to 20 pending rows in ID order, processes them one at a time and waits 30 seconds after each poll. Intake treats a null email source as an oversized message and skips it. It also skips messages with no sender, no usable subject or body, or more than 32,000 characters of trimmed subject and body combined.
 
-The [classifier](src/email-intake/classification/email-classifier.ts) returns `ignore_unrelated` or `quote_request`. A meeting request stops here. A freight request enters the agent even when its transport mode is unsupported or the details are incomplete.
+The [classifier](src/email-intake/classification/email-classifier.ts) returns `ignore_unrelated` or `quote_request`. When an open quote matches the sender, it can also return `quote_reply`. A meeting request stops here. A freight request enters the agent even when its transport mode is unsupported or the details are incomplete.
 
-The agent receives the [instructions](src/llm/templates/freight-intake-agent.md), tool definitions and a separate user message containing just the subject and body. The backend keeps the sender address and email ID for routing and logs.
+The agent receives the [instructions](src/llm/templates/freight-intake-agent.md), tool definitions and a separate user message containing the subject and body. A reply also includes `previousContext`. The backend keeps the sender address and email ID for routing and logs.
 
 ## Example 1 — the model missed a stated weight
 
@@ -92,6 +92,39 @@ The final tool uses the sender address from the parsed email. In the app, a sepa
 
 Both [replays](tests/freight-intake-agent.test.ts) script the model responses to demonstrate backend behavior. A live model can still overlook or misread a fact. Validation checks the supplied values and units, and cannot prove that every field matches the source text.
 
+## Continuing an open quote
+
+Each email has its own row in `inbound_emails`. The mailbox integration supplies a stable `thread_id`, which the demo sets directly. Existing rows with a null thread ID stay independent. Matching does not rely on subject lines or a sender address alone.
+
+The [repository](src/email-intake/storage/inbound-email.repository.ts) makes only the first pending email in each thread eligible per poll. Later replies wait while the worker retries that email. The worker reads the most recent earlier quote result in the same mailbox and thread, skipping unrelated messages and terminal failures. A completed or escalated quote closes the previous context.
+
+If that result has `missing_details` and its draft recipient matches the parsed sender, the classifier receives the current email plus the saved shipment and issues. Here is the input for the [weight reply](tests/fixtures/weight-reply.eml) following the [incomplete quote](tests/fixtures/missing-details.eml).
+
+```json
+{
+  "subject": "Re: Air freight quote without weight",
+  "body": "Sure, it's 500 kg.",
+  "previousContext": {
+    "shipment": {
+      "transportMode": "air",
+      "origin": "JFK",
+      "destination": "FRA",
+      "totalWeight": null,
+      "dimensions": { "length": 80, "width": 60, "height": 50, "unit": "cm", "source": "Package dimensions: 80 x 60 x 50 cm" }
+    },
+    "issues": [{ "type": "missing_details", "message": "Total shipment weight with its unit" }]
+  }
+}
+```
+
+| Classification | What happens next |
+| --- | --- |
+| `quote_reply` | The agent receives the same input and revalidates the complete shipment with the new weight. |
+| `quote_request` | The agent starts a separate shipment using only the current subject and body. |
+| `ignore_unrelated` | The worker saves the decision and leaves the open quote available. |
+
+The `email_classified` event records the distinction between a reply and a new request. Both produce a stored `quote_request` result. In this example the first row keeps `missing_details` and the reply gets `ready_for_pricing` with 500 kg. Later emails cannot reopen the older draft by accident.
+
 ## Which actions can succeed
 
 The [tools](src/agent/freight-intake.tools.ts) take a complete shipment for validation and `{}` for each final action. [QuoteProcessingService](src/shipments/quote-processing.service.ts) checks the action against the latest validation.
@@ -112,4 +145,16 @@ One agent step is one model response, including the tool calls it requests. Reva
 
 If no action succeeds, the agent fails. A retryable API error can start a fresh attempt on a configured fallback provider with independent validation and step history. Hitting the step limit alone does not trigger fallback.
 
-On success, intake simulates delivery for drafts and the worker saves the result and processing time. An unhandled failure leaves the row pending for a later poll. The database keeps the final result. Tool history appears in logs. A later email starts a new run without loading earlier shipment details.
+On success, intake simulates delivery for drafts and the worker saves the result and processing time. Tool history appears in logs and stays local to that run.
+
+## When processing fails
+
+The worker counts each attempt in PostgreSQL before processing the email. A temporary failure leaves the row pending until the next poll. The limit is three attempts per email, including the first. If the worker restarts after consuming the last attempt, it can still record the failure without another model call.
+
+| Failure reason | When the worker stops |
+| --- | --- |
+| `model_refusal` | The classifier or agent explicitly declines the request. |
+| `provider_error` | The provider reports a non-retryable error, such as invalid credentials. |
+| `attempt_limit` | The third attempt fails or ends without saving a result. |
+
+The worker stores `status: failed`, the reason and a human-readable summary in `result` and sets `processed_at`. Later replies can proceed. A drafting failure still uses the verified issues to produce a template draft.

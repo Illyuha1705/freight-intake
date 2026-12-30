@@ -7,4 +7,9 @@ export const emailIntentSchema = {
   additionalProperties: false,
 } as const satisfies JSONSchema;
 
-export type EmailIntent = FromSchema<typeof emailIntentSchema>['intent'];
+export const threadIntentSchema = {
+  ...emailIntentSchema,
+  properties: { intent: { type: 'string', enum: [...emailIntentSchema.properties.intent.enum, 'quote_reply'] } },
+} as const satisfies JSONSchema;
+
+export type EmailIntent = FromSchema<typeof threadIntentSchema>['intent'];
